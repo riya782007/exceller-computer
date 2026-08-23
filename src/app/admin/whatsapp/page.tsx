@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
-import { createServerSupabaseClient } from '@/lib/supabase/server'
+import { adminConsoleReader } from '@/lib/supabase/console'
+import { ConsoleUnavailable } from '@/components/admin/ui'
 import type { Database } from '@/types/database'
 import { formatDateTime } from '@/lib/utils'
 import { SessionControls } from './session-controls'
@@ -15,6 +16,8 @@ export const metadata: Metadata = {
   title: 'WhatsApp Inbox',
 }
 
+export const dynamic = 'force-dynamic'
+
 function stateClass(state: string): string {
   switch (state) {
     case 'active': return 'bg-emerald-100 text-emerald-800'
@@ -25,7 +28,9 @@ function stateClass(state: string): string {
 }
 
 export default async function WhatsAppPage() {
-  const supabase = await createServerSupabaseClient()
+  const result = await adminConsoleReader()
+  if (!result.ready) return <ConsoleUnavailable reason={result.reason} subject="conversations" />
+  const supabase = result.reader.supabase
   const { data, error } = await supabase
     .from('chat_sessions')
     .select(`

@@ -1,7 +1,8 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { createServerSupabaseClient } from '@/lib/supabase/server'
+import { consoleReader, scopeToTechnician } from '@/lib/supabase/console'
+import { ConsoleUnavailable } from '@/components/admin/ui'
 import type { Database } from '@/types/database'
 import { formatCurrency, formatDateTime } from '@/lib/utils'
 import { getStatusColor, getStatusLabel } from '@/lib/utils/job-status'
@@ -30,10 +31,15 @@ type JobDetail = Pick<
 
 export const metadata: Metadata = { title: 'Repair Job' }
 
+export const dynamic = 'force-dynamic'
+
 export default async function RepairJobPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const supabase = await createServerSupabaseClient()
-  const { data, error } = await supabase
+  const result = await consoleReader()
+  if (!result.ready) return <ConsoleUnavailable reason={result.reason} subject="this repair job" />
+  const { reader } = result
+
+  let query = reader.supabase
     .from('repair_jobs')
     .select(`
       id, job_card_number, device_type, device_brand, device_model, serial_number,
@@ -43,7 +49,14 @@ export default async function RepairJobPage({ params }: { params: Promise<{ id: 
       technician:profiles!repair_jobs_technician_id_fkey(full_name)
     `)
     .eq('id', id)
-    .single()
+
+  // A technician may only open their own job card. Without this the service
+  // role would happily return any job by guessing its id.
+  if (scopeToTechnician(reader)) {
+    query = query.eq('technician_id', reader.userId ?? '00000000-0000-0000-0000-000000000000')
+  }
+
+  const { data, error } = await query.single()
 
   if (error || !data) notFound()
   const job: JobDetail = data

@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
-import { createServerSupabaseClient } from '@/lib/supabase/server'
+import { adminConsoleReader } from '@/lib/supabase/console'
+import { ConsoleUnavailable } from '@/components/admin/ui'
 import type { Database } from '@/types/database'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { IconReceipt } from '@/components/admin/icons'
@@ -23,8 +24,12 @@ export const metadata: Metadata = {
   title: 'Invoices',
 }
 
+export const dynamic = 'force-dynamic'
+
 export default async function InvoicesPage() {
-  const supabase = await createServerSupabaseClient()
+  const result = await adminConsoleReader()
+  if (!result.ready) return <ConsoleUnavailable reason={result.reason} subject="invoices" />
+  const supabase = result.reader.supabase
 
   const { data: invoices, error } = await supabase
     .from('invoices')

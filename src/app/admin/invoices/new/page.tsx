@@ -1,13 +1,18 @@
 import type { Metadata } from 'next'
-import { createServerSupabaseClient } from '@/lib/supabase/server'
+import { adminConsoleReader } from '@/lib/supabase/console'
+import { ConsoleUnavailable } from '@/components/admin/ui'
 import { InvoiceForm } from './invoice-form'
 
 export const metadata: Metadata = {
   title: 'Create Invoice',
 }
 
+export const dynamic = 'force-dynamic'
+
 export default async function NewInvoicePage() {
-  const supabase = await createServerSupabaseClient()
+  const result = await adminConsoleReader()
+  if (!result.ready) return <ConsoleUnavailable reason={result.reason} subject="the invoice form" />
+  const supabase = result.reader.supabase
 
   // Fetch customers for the dropdown
   const { data: customers } = await supabase

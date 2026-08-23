@@ -214,6 +214,45 @@ export function EmptyState({ icon: Icon, title, description, action }: EmptyStat
   )
 }
 
+/* -------------------------------------------------------- console unavailable */
+
+/**
+ * Why a console screen has no data to show. Always states the cause, because an
+ * empty list reads as "your business has no customers" when the truth is
+ * "this deployment cannot see your customers".
+ */
+export function ConsoleUnavailable({
+  reason,
+  subject,
+}: {
+  reason: 'not_configured' | 'no_actor' | 'forbidden'
+  subject: string
+}): ReactElement {
+  if (reason === 'forbidden') {
+    return (
+      <NoticeBanner tone="warning" title="Owner-only screen">
+        {subject} contain business and customer information limited to the owner account. Ask the owner if you need
+        something from here.
+      </NoticeBanner>
+    )
+  }
+
+  if (reason === 'no_actor') {
+    return (
+      <NoticeBanner tone="warning" title="Your session has expired">
+        Sign in again to load {subject}.
+      </NoticeBanner>
+    )
+  }
+
+  return (
+    <NoticeBanner tone="danger" title="Database connection is not configured">
+      <span className="font-mono">SUPABASE_SERVICE_ROLE_KEY</span> is missing from this deployment, so {subject} cannot
+      be loaded. Add it in Vercel → Settings → Environment Variables, then redeploy.
+    </NoticeBanner>
+  )
+}
+
 /* --------------------------------------------------------------- notice banner */
 
 export function NoticeBanner({

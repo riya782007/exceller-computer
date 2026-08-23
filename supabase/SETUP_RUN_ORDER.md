@@ -23,6 +23,7 @@ Open **Supabase Dashboard → SQL Editor → New query**. Copy and run these fil
 11. `supabase/migrations/20240101000010_public_agent_offers.sql`
 12. `supabase/migrations/20240101000011_owner_access_code_support.sql`
 13. `supabase/migrations/20240101000012_bookable_intake.sql`
+14. `supabase/migrations/20240101000013_leads_baseline.sql`
 
 Do **not** start at 00008. Do **not** run `SETUP_PART_A.sql` or `SETUP_PART_B.sql` during this baseline setup. Those are a later expanded CRM/RBAC architecture and require a separately reviewed migration plan.
 
@@ -45,7 +46,7 @@ The result must show `role = admin` and `is_active = true`.
 
 ## Verify the installation
 
-Run this after all 13 migrations:
+Run this after all 14 migrations:
 
 ```sql
 SELECT
@@ -61,7 +62,8 @@ SELECT
   to_regclass('public.public_agent_offers') AS public_agent_offers,
   to_regclass('public.public_agent_rate_limits') AS public_agent_rate_limits,
   to_regclass('public.bookings') AS bookings,
-  to_regclass('public.service_pincodes') AS service_pincodes;
+  to_regclass('public.service_pincodes') AS service_pincodes,
+  to_regclass('public.leads') AS leads;
 ```
 
 Every column must return the matching table name, not `NULL`.

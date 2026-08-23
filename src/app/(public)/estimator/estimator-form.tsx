@@ -58,6 +58,8 @@ export function EstimatorForm({
   const [phoneError, setPhoneError] = useState<string | null>(null)
   const [saving, setSaving] = useState<boolean>(false)
   const [saved, setSaved] = useState<boolean>(false)
+  /** False when the number could not be stored, so no call back is actually queued. */
+  const [captured, setCaptured] = useState<boolean>(true)
 
   // Custom PC builds are brand-agnostic, so that step is skipped entirely.
   const needsBrand = device !== '' && device !== 'custom_pc'
@@ -89,6 +91,7 @@ export function EstimatorForm({
     setPhone('')
     setPhoneError(null)
     setSaved(false)
+    setCaptured(true)
   }
 
   function handleDevice(value: string): void {
@@ -148,6 +151,7 @@ export function EstimatorForm({
       return
     }
 
+    setCaptured(result.data.captured)
     setSaved(true)
   }
 
@@ -371,10 +375,17 @@ export function EstimatorForm({
 
           {/* Optional callback */}
           <div className="mt-6 rounded-lg border border-gray-200 bg-gray-50 p-4">
-            {saved ? (
+            {saved && captured ? (
               <p className="text-sm text-green-700">
                 Thanks — we have your number and will call you shortly. For an
                 immediate reply, use the WhatsApp button above.
+              </p>
+            ) : saved && !captured ? (
+              // The number was not stored, so promising a call back would be a
+              // promise nobody can keep. Send them to the channel that works.
+              <p role="alert" className="text-sm font-medium text-amber-800">
+                We could not save your number, so no call back is queued. Please use the WhatsApp button above — your
+                estimate is already written into the message.
               </p>
             ) : (
               <>

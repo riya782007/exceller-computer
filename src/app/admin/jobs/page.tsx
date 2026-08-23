@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
-import { createServerSupabaseClient } from '@/lib/supabase/server'
+import { consoleReader, scopeToTechnician } from '@/lib/supabase/console'
+import { ConsoleUnavailable } from '@/components/admin/ui'
 import { getStatusLabel, getStatusColor } from '@/lib/utils/job-status'
 import { formatDate } from '@/lib/utils'
 
@@ -8,10 +9,14 @@ export const metadata: Metadata = {
   title: 'Repair Jobs',
 }
 
-export default async function JobsPage() {
-  const supabase = await createServerSupabaseClient()
+export const dynamic = 'force-dynamic'
 
-  const { data: jobs, error } = await supabase
+export default async function JobsPage() {
+  const result = await consoleReader()
+  if (!result.ready) return <ConsoleUnavailable reason={result.reason} subject="repair jobs" />
+  const { reader } = result
+
+  let query = reader.supabase
     .from('repair_jobs')
     .select(`
       id,
@@ -26,6 +31,16 @@ export default async function JobsPage() {
     `)
     .order('created_at', { ascending: false })
     .limit(50)
+
+  // RLS used to restrict a technician to their own jobs. The service role
+  // bypasses that, so the restriction is re-applied here explicitly. A
+  // technician without a resolvable id is scoped to nothing rather than to
+  // everything — the safe direction to fail.
+  if (scopeToTechnician(reader)) {
+    query = query.eq('technician_id', reader.userId ?? '00000000-0000-0000-0000-000000000000')
+  }
+
+  const { data: jobs, error } = await query
 
   if (error) {
     return (

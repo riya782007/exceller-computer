@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
-import { createServerSupabaseClient } from '@/lib/supabase/server'
+import { adminConsoleReader } from '@/lib/supabase/console'
+import { ConsoleUnavailable } from '@/components/admin/ui'
 import type { Database } from '@/types/database'
 
 type CustomerRow = Pick<
@@ -12,8 +13,12 @@ export const metadata: Metadata = {
   title: 'Customers',
 }
 
+export const dynamic = 'force-dynamic'
+
 export default async function CustomersPage() {
-  const supabase = await createServerSupabaseClient()
+  const result = await adminConsoleReader()
+  if (!result.ready) return <ConsoleUnavailable reason={result.reason} subject="customers" />
+  const supabase = result.reader.supabase
 
   const { data: customers, error } = await supabase
     .from('profiles')

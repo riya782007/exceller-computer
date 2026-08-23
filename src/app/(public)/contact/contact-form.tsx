@@ -17,6 +17,11 @@ export function ContactForm({ whatsappBase }: ContactFormProps) {
   const [error, setError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const [sent, setSent] = useState(false)
+  /**
+   * False when the enquiry could not be stored. The visitor still gets a way
+   * through, but we must not tell them to expect a call that nobody will see.
+   */
+  const [captured, setCaptured] = useState(true)
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault()
@@ -42,15 +47,49 @@ export function ContactForm({ whatsappBase }: ContactFormProps) {
       return
     }
 
+    setCaptured(result.data.captured)
     setSent(true)
   }
 
   if (sent) {
     const followUp = `${whatsappBase}?text=${encodeURIComponent(
-      `Hi, I just submitted an enquiry on your website.${
-        name.trim() !== '' ? ` My name is ${name.trim()}.` : ''
-      }`
+      captured
+        ? `Hi, I just submitted an enquiry on your website.${
+            name.trim() !== '' ? ` My name is ${name.trim()}.` : ''
+          }`
+        : // The enquiry was not stored, so the message has to carry the details
+          // itself rather than referring to a record that does not exist.
+          [
+            'Hi, I tried to send an enquiry on your website but it did not go through.',
+            name.trim() !== '' ? `Name: ${name.trim()}` : '',
+            locality.trim() !== '' ? `Area: ${locality.trim()}` : '',
+            message.trim() !== '' ? `Issue: ${message.trim()}` : '',
+          ]
+            .filter((line) => line !== '')
+            .join('\n')
     )}`
+
+    if (!captured) {
+      return (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-6">
+          <h3 className="text-base font-semibold text-amber-900">
+            Please send this on WhatsApp instead
+          </h3>
+          <p className="mt-2 text-sm leading-relaxed text-amber-800">
+            We could not save your enquiry just now, so nobody here has seen it. Tap below and your details are
+            already written out — you will usually get a reply within minutes. Sorry for the extra step.
+          </p>
+          <a
+            href={followUp}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={buttonClasses('whatsapp', 'md', 'mt-5')}
+          >
+            Send on WhatsApp
+          </a>
+        </div>
+      )
+    }
 
     return (
       <div className="rounded-xl border border-green-200 bg-green-50 p-6">

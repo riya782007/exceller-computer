@@ -7,11 +7,16 @@ import type { ActionResult } from '@/types'
 /**
  * Public lead capture from the estimator and enquiry forms.
  *
- * Deliberately fail-soft. WhatsApp is the primary conversion path for this
+ * Deliberately fail-soft: WhatsApp is the primary conversion path for this
  * business, so a database problem must never block the customer from reaching
- * the shop. If the insert fails we log it and still report success — the visitor
- * continues to the WhatsApp handoff, and we lose a CRM row rather than a
- * customer.
+ * the shop. Losing a CRM row is survivable; losing the customer is not.
+ *
+ * But fail-soft is only honest if the caller is told. `captured: false` means
+ * the enquiry was NOT stored, and the form must then stop promising a callback
+ * nobody will make — it has to push the visitor to WhatsApp instead, which is
+ * the channel that still works. Returning `success: true` and letting the UI
+ * show "we have your enquiry" is the worst of both worlds: the visitor waits for
+ * a call and the owner never learns there was one to make.
  *
  * Uses the admin client because this is called by anonymous visitors who have no
  * session, and the `leads` RLS policies intentionally grant no anonymous insert.
@@ -78,9 +83,16 @@ export async function captureLead(
     })
 
     if (error) {
-      // Most likely cause: SETUP_PART_B.sql has not been applied yet, so the
-      // table does not exist. Not the visitor's problem.
-      console.error('[captureLead] insert failed:', error.message)
+      // A missing table used to be the expected case, because `leads` was only
+      // created by SETUP_PART_B.sql which the run order says not to run. That is
+      // fixed by migration 00013, so any failure here is now a real fault worth
+      // investigating rather than an expected setup gap.
+      const missingTable = error.code === '42P01'
+      console.error(
+        missingTable
+          ? '[captureLead] LEAD LOST — `leads` table does not exist. Run migration 20240101000013_leads_baseline.sql.'
+          : `[captureLead] LEAD LOST — insert failed: ${error.message} (code ${error.code ?? 'unknown'})`
+      )
       return { success: true, data: { captured: false } }
     }
 
@@ -88,7 +100,7 @@ export async function captureLead(
   } catch (error) {
     const message =
       error instanceof Error ? error.message : 'Unknown lead capture error'
-    console.error('[captureLead] unexpected error:', message)
+    console.error(`[captureLead] LEAD LOST — unexpected error: ${message}`)
     return { success: true, data: { captured: false } }
   }
 }
