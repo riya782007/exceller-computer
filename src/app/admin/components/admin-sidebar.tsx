@@ -112,10 +112,10 @@ const navGroups: NavGroup[] = [
         roles: ['admin'],
       },
       {
-        name: 'Technicians',
+        name: 'Team & dispatch',
         href: '/admin/technicians',
         icon: IconTechnician,
-        purpose: 'Bench capacity and who is assigned',
+        purpose: 'Who is on duty, where they are and who to send',
         roles: ['admin'],
       },
       {

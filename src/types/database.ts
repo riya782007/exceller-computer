@@ -30,6 +30,19 @@ export type NotificationSeverity = 'info' | 'action' | 'urgent'
  */
 export type GeoSourceValue = 'device_gps' | 'geocoded' | 'pincode_centroid' | 'manual'
 
+/**
+ * What kind of dispatchable unit a `profiles` row is. Migration 00020.
+ *
+ * `in_house` is on the payroll; `partner` is an outside shop taking a commission. Both
+ * are matched and dispatched identically, so onboarding a second vendor is inserting a
+ * row rather than building a marketplace.
+ *
+ * Stored as TEXT with a CHECK rather than adding a value to the `user_role` enum:
+ * `ALTER TYPE ... ADD VALUE` cannot be used in the transaction that adds it, and the
+ * Supabase SQL editor runs a pasted script as one transaction.
+ */
+export type UnitKindValue = 'in_house' | 'partner'
+
 export type JobStatus =
   | 'received'
   | 'diagnosed'
@@ -81,17 +94,53 @@ export interface Database {
           role: UserRole
           address: string | null
           is_active: boolean
+          /*
+           * Migration 00020 — field-unit columns.
+           *
+           * Null `unit_kind` means this row is not dispatchable (a customer, or the
+           * owner). Everything below is only meaningful when it is set. See the
+           * migration header for why this extends `profiles` rather than introducing a
+           * parallel `field_units` table: `repair_jobs.technician_id` already points
+           * here, and a second assignment column would be two columns that must never
+           * disagree.
+           */
+          unit_kind: UnitKindValue | null
+          base_latitude: number | null
+          base_longitude: number | null
+          base_pincode: string | null
+          service_radius_km: number
+          skills: string[]
+          handles_on_site: boolean
+          handles_pickup: boolean
+          max_open_jobs: number
+          /** Partners only — a DB CHECK forbids it on an in-house unit. */
+          commission_percent: number | null
+          /** Available today. Distinct from is_active, which means "still works here". */
+          on_duty: boolean
           created_at: string
           updated_at: string
         }
         Insert: {
-          id: string
+          // Defaults to gen_random_uuid() since migration 00016, so a field unit or
+          // customer can be created without supplying one.
+          id?: string
           full_name: string
           email?: string | null
           phone?: string | null
           role?: UserRole
           address?: string | null
           is_active?: boolean
+          unit_kind?: UnitKindValue | null
+          base_latitude?: number | null
+          base_longitude?: number | null
+          base_pincode?: string | null
+          service_radius_km?: number
+          skills?: string[]
+          handles_on_site?: boolean
+          handles_pickup?: boolean
+          max_open_jobs?: number
+          commission_percent?: number | null
+          on_duty?: boolean
           created_at?: string
           updated_at?: string
         }
@@ -103,6 +152,17 @@ export interface Database {
           role?: UserRole
           address?: string | null
           is_active?: boolean
+          unit_kind?: UnitKindValue | null
+          base_latitude?: number | null
+          base_longitude?: number | null
+          base_pincode?: string | null
+          service_radius_km?: number
+          skills?: string[]
+          handles_on_site?: boolean
+          handles_pickup?: boolean
+          max_open_jobs?: number
+          commission_percent?: number | null
+          on_duty?: boolean
           updated_at?: string
         }
         Relationships: []
@@ -186,6 +246,21 @@ export interface Database {
           delivered_at: string | null
           cancelled_at: string | null
           notes: string | null
+          /*
+           * Migration 00020 — where the work happens.
+           *
+           * Deliberately not the customer's `profiles.address`: a billing address is not
+           * necessarily where the laptop is, and an on-site visit for an office machine
+           * goes to the office. Populated from the originating booking by a trigger.
+           */
+          service_mode: ServiceMode | null
+          service_address: string | null
+          service_pincode: string | null
+          service_latitude: number | null
+          service_longitude: number | null
+          service_geo_source: GeoSourceValue | null
+          /** Straight-line km from the workshop, maintained by trg_jobs_geo. */
+          distance_km: number | null
           created_at: string
           updated_at: string
         }
@@ -194,6 +269,12 @@ export interface Database {
           job_card_number?: string
           customer_id: string
           technician_id?: string | null
+          service_mode?: ServiceMode | null
+          service_address?: string | null
+          service_pincode?: string | null
+          service_latitude?: number | null
+          service_longitude?: number | null
+          service_geo_source?: GeoSourceValue | null
           device_type: string
           device_brand: string
           device_model?: string | null
@@ -1118,6 +1199,86 @@ export interface Database {
       [_ in never]: never
     }
     Functions: {
+      /* ------------------------------------------- field units, migration 00020 */
+
+      /*
+       * Who could take this job, best first.
+       *
+       * Deliberately does NOT filter unsuitable units out. Every candidate comes back
+       * with a boolean per constraint and a `blocker` sentence, because a list narrowed
+       * to perfect matches is empty on a busy Saturday — and "nobody available" is a
+       * worse answer than "these three, here is the compromise".
+       */
+      nearest_field_units: {
+        Args: {
+          p_latitude?: number | null
+          p_longitude?: number | null
+          p_mode?: ServiceMode | null
+          p_skill?: string | null
+          p_limit?: number
+        }
+        Returns: Array<{
+          unit_id: string
+          full_name: string
+          unit_kind: UnitKindValue
+          phone: string | null
+          base_pincode: string | null
+          commission_percent: number | null
+          skills: string[]
+          distance_km: number | null
+          service_radius_km: number
+          open_jobs: number
+          max_open_jobs: number
+          on_duty: boolean
+          has_base: boolean
+          /** Null when it could not be tested — not the same as false. */
+          within_radius: boolean | null
+          handles_mode: boolean
+          has_skill: boolean
+          has_capacity: boolean
+          eligible: boolean
+          blocker: string | null
+        }>
+      }
+      // Every field unit with live workload counted from repair_jobs, not a stored
+      // counter that could drift.
+      field_unit_roster: {
+        Args: Record<string, never>
+        Returns: Array<{
+          unit_id: string
+          full_name: string
+          unit_kind: UnitKindValue
+          phone: string | null
+          email: string | null
+          base_pincode: string | null
+          base_latitude: number | null
+          base_longitude: number | null
+          service_radius_km: number
+          skills: string[]
+          handles_on_site: boolean
+          handles_pickup: boolean
+          commission_percent: number | null
+          max_open_jobs: number
+          on_duty: boolean
+          is_active: boolean
+          open_jobs: number
+          jobs_delivered: number
+          distance_from_shop_km: number | null
+        }>
+      }
+      // Locks the unit row so two dispatchers cannot claim the last slot at once.
+      // Refuses on off-duty or at-capacity unless p_force; never on inactive.
+      assign_job_to_unit: {
+        Args: { p_job_id: string; p_unit_id: string; p_force?: boolean }
+        Returns: Json
+      }
+      // Today's availability. Does not unassign anything — it reports how many open
+      // jobs are still theirs so work cannot quietly go dark.
+      set_unit_duty: {
+        Args: { p_unit_id: string; p_on_duty: boolean }
+        Returns: Json
+      }
+
       /* -------------------------------------------- geolocation, migration 00019 */
 
       // Straight-line km. Road distance is longer — treat as a lower bound.
