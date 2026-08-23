@@ -30,6 +30,10 @@ export type LeadStatus = 'new' | 'contacted' | 'qualified' | 'converted' | 'lost
 
 export type MsgChannel = 'whatsapp' | 'sms' | 'email' | 'in_app'
 
+export type BookingStatus = 'requested' | 'confirmed' | 'converted' | 'cancelled' | 'no_show'
+
+export type ServiceMode = 'walk_in' | 'pickup_drop' | 'on_site'
+
 export interface Database {
   public: {
     Tables: {
@@ -454,6 +458,150 @@ export interface Database {
           }
         ]
       }
+      bookings: {
+        Row: {
+          id: string
+          reference: string
+          full_name: string
+          phone: string
+          email: string | null
+          service_slug: string | null
+          device_type: string
+          device_brand: string | null
+          device_model: string | null
+          issue_summary: string | null
+          mode: ServiceMode
+          address_line: string | null
+          locality: string | null
+          pincode: string | null
+          city: string
+          latitude: number | null
+          longitude: number | null
+          slot_start: string
+          slot_end: string
+          status: BookingStatus
+          staff_note: string | null
+          cancel_reason: string | null
+          confirmed_at: string | null
+          cancelled_at: string | null
+          converted_at: string | null
+          converted_job_id: string | null
+          lead_id: string | null
+          consent_service: boolean
+          consent_marketing: boolean
+          consent_recorded_at: string | null
+          // Timestamped so a withdrawal of marketing consent is evidenced
+          // rather than silently overwritten.
+          marketing_changed_at: string | null
+          source: string
+          created_at: string
+          updated_at: string
+        }
+        // Inserts go through the create_booking() RPC so the capacity check and
+        // the write happen in one transaction. Kept for completeness.
+        Insert: {
+          id?: string
+          reference?: string
+          full_name: string
+          phone: string
+          email?: string | null
+          service_slug?: string | null
+          device_type?: string
+          device_brand?: string | null
+          device_model?: string | null
+          issue_summary?: string | null
+          mode?: ServiceMode
+          address_line?: string | null
+          locality?: string | null
+          pincode?: string | null
+          city?: string
+          latitude?: number | null
+          longitude?: number | null
+          slot_start: string
+          slot_end: string
+          status?: BookingStatus
+          staff_note?: string | null
+          cancel_reason?: string | null
+          lead_id?: string | null
+          consent_service: boolean
+          consent_marketing?: boolean
+          consent_recorded_at?: string | null
+          source?: string
+        }
+        Update: {
+          staff_note?: string | null
+          cancel_reason?: string | null
+          slot_start?: string
+          slot_end?: string
+          status?: BookingStatus
+          converted_job_id?: string | null
+          lead_id?: string | null
+          consent_marketing?: boolean
+          marketing_changed_at?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'bookings_converted_job_id_fkey'
+            columns: ['converted_job_id']
+            isOneToOne: false
+            referencedRelation: 'repair_jobs'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'bookings_lead_id_fkey'
+            columns: ['lead_id']
+            isOneToOne: false
+            referencedRelation: 'leads'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      service_pincodes: {
+        Row: {
+          pincode: string
+          area_name: string
+          supports_pickup: boolean
+          supports_on_site: boolean
+          pickup_fee: number
+          is_active: boolean
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          pincode: string
+          area_name: string
+          supports_pickup?: boolean
+          supports_on_site?: boolean
+          pickup_fee?: number
+          is_active?: boolean
+        }
+        Update: {
+          area_name?: string
+          supports_pickup?: boolean
+          supports_on_site?: boolean
+          pickup_fee?: number
+          is_active?: boolean
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      booking_capacity: {
+        Row: {
+          mode: ServiceMode
+          max_per_slot: number
+          updated_at: string
+        }
+        Insert: {
+          mode: ServiceMode
+          max_per_slot?: number
+        }
+        Update: {
+          max_per_slot?: number
+          updated_at?: string
+        }
+        Relationships: []
+      }
       public_agent_offers: {
         Row: {
           id: string
@@ -686,6 +834,56 @@ export interface Database {
         }
         Returns: boolean
       }
+      // Capacity check and insert in one transaction, guarded by an advisory
+      // lock on the contested window. Returns { ok, id, reference, duplicate }
+      // or { ok: false, error }.
+      create_booking: {
+        Args: { payload: Json }
+        Returns: Json
+      }
+      transition_booking_status: {
+        Args: {
+          p_booking_id: string
+          p_new_status: BookingStatus
+          p_reason?: string | null
+        }
+        Returns: boolean
+      }
+      booking_slot_usage: {
+        Args: {
+          p_mode: ServiceMode
+          p_from: string
+          p_to: string
+        }
+        Returns: Array<{ slot_start: string; taken: number }>
+      }
+      // Moves an open booking, re-checking capacity under the same advisory
+      // lock create_booking uses. Returns { ok } or { ok: false, error }.
+      reschedule_booking: {
+        Args: {
+          p_booking_id: string
+          p_slot_start: string
+          p_slot_end: string
+        }
+        Returns: Json
+      }
+      // Booking to repair job in one transaction, so a double-click cannot
+      // create two jobs. Returns { ok, job_id, job_card_number, already }
+      // or { ok: false, error }.
+      convert_booking_to_job: {
+        Args: { p_booking_id: string }
+        Returns: Json
+      }
+      // DPDP retention sweep. Returns the number of rows anonymised.
+      anonymise_stale_bookings: {
+        Args: { p_days?: number }
+        Returns: number
+      }
+      // Bare last-10-digits form used as the canonical phone shape.
+      canonical_mobile: {
+        Args: { p_raw: string }
+        Returns: string
+      }
     }
     Enums: {
       user_role: UserRole
@@ -696,6 +894,8 @@ export interface Database {
       payment_status: PaymentStatus
       lead_status: LeadStatus
       msg_channel: MsgChannel
+      booking_status: BookingStatus
+      service_mode: ServiceMode
     }
     CompositeTypes: {
       [_ in never]: never

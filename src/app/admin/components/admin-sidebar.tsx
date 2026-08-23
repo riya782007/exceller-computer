@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils'
 import type { UserRole } from '@/types'
 import {
   IconBox,
+  IconCalendar,
   IconChat,
   IconChevron,
   IconGlobe,
@@ -61,6 +62,13 @@ const navGroups: NavGroup[] = [
   {
     label: 'Win the work',
     items: [
+      {
+        name: 'Bookings',
+        href: '/admin/bookings',
+        icon: IconCalendar,
+        purpose: 'Slot requests waiting for your confirmation',
+        roles: ['admin'],
+      },
       {
         name: 'Enquiries',
         href: '/admin/leads',

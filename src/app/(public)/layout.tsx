@@ -14,6 +14,7 @@ const serviceLinks = [
 ]
 
 const quickLinks = [
+  { href: '/book', label: 'Book a repair' },
   { href: '/estimator', label: 'Get a repair estimate' },
   { href: '/services', label: 'All services' },
   { href: '/locations', label: 'Service areas' },
