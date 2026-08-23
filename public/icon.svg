@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Exeller Computer">
+  <!--
+    App icon. A laptop outline with a service mark, not a letter in a box: the icon
+    has to say "this repairs computers" at 48px on a crowded home screen.
+  -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1d4ed8"/>
+      <stop offset="1" stop-color="#0f172a"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+
+  <!-- Screen -->
+  <rect x="126" y="150" width="260" height="164" rx="18" fill="none" stroke="#ffffff" stroke-width="22" stroke-linejoin="round"/>
+  <!-- Base -->
+  <path d="M96 350h320" stroke="#ffffff" stroke-width="22" stroke-linecap="round"/>
+  <!-- Service tick inside the screen -->
+  <path d="M186 232l38 38 72-76" fill="none" stroke="#60a5fa" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

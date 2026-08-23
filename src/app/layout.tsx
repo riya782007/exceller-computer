@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next'
 import { Inter } from 'next/font/google'
 import { BUSINESS, siteUrl } from '@/lib/constants'
+import { ServiceWorkerRegister } from '@/components/pwa/service-worker-register'
 import '@/styles/globals.css'
 
 /**
@@ -18,6 +19,12 @@ export const viewport: Viewport = {
   themeColor: '#0f172a',
   width: 'device-width',
   initialScale: 1,
+  /*
+   * Fills the area behind the notch and the home indicator once installed. Without
+   * this the app renders inside white bars on an iPhone and looks like a web page
+   * pretending to be an app.
+   */
+  viewportFit: 'cover',
 }
 
 export const metadata: Metadata = {
@@ -32,6 +39,15 @@ export const metadata: Metadata = {
   description:
     'Expert laptop and computer repair services near Dwarka Mor Metro Station, New Delhi. Component-level repair, refurbished laptops, spare parts & accessories. Same-day service available.',
   applicationName: BUSINESS.name,
+  // Served by src/app/manifest.ts — this is what makes the site installable.
+  manifest: '/manifest.webmanifest',
+  appleWebApp: {
+    // iOS has no install API; these are the only hints Safari reads when somebody
+    // uses Share → Add to Home Screen.
+    capable: true,
+    title: 'Exeller',
+    statusBarStyle: 'black-translucent',
+  },
   keywords: [
     'laptop repair',
     'computer repair',
@@ -84,6 +100,7 @@ export default function RootLayout({
     <html lang="en" className={inter.variable}>
       <body className="min-h-screen bg-background font-sans antialiased">
         {children}
+        <ServiceWorkerRegister />
       </body>
     </html>
   )

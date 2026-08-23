@@ -45,6 +45,37 @@ export function formatDateTime(date: string | Date): string {
 }
 
 /**
+ * How long ago, in words.
+ *
+ * Alerts are read at a glance, and "2 min ago" answers "do I need to move?" in a way
+ * that "18 Aug 2026, 12:41" does not. Falls back to an absolute date past a week,
+ * because "23 days ago" is a number nobody can do anything with.
+ */
+export function formatRelativeTime(date: string | Date): string {
+  const then = new Date(date).getTime()
+  if (Number.isNaN(then)) return ''
+
+  const seconds = Math.round((Date.now() - then) / 1000)
+
+  // Small clock differences between the browser and the database are normal and
+  // must not produce "in 3 seconds" on a notification that has already happened.
+  if (seconds < 45) return 'just now'
+  if (seconds < 90) return '1 min ago'
+
+  const minutes = Math.round(seconds / 60)
+  if (minutes < 60) return `${minutes} min ago`
+
+  const hours = Math.round(minutes / 60)
+  if (hours < 24) return hours === 1 ? '1 hour ago' : `${hours} hours ago`
+
+  const days = Math.round(hours / 24)
+  if (days === 1) return 'yesterday'
+  if (days < 7) return `${days} days ago`
+
+  return formatDate(date)
+}
+
+/**
  * Generate a WhatsApp prefilled message link
  */
 export function generateWhatsAppLink(

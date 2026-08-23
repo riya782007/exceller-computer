@@ -23,6 +23,8 @@ import {
   type IconProps,
 } from '@/components/admin/icons'
 import { SignOutButton } from './sign-out-button'
+import { NotificationBell } from './notification-bell'
+import { InstallAppButton } from './install-app-button'
 
 interface AdminSidebarProps {
   userRole: UserRole
@@ -276,6 +278,13 @@ export function AdminSidebar({ userRole, userName }: AdminSidebarProps) {
 
       {/* Identity */}
       <div className="space-y-1 border-t border-slate-100 p-3">
+        {/*
+          The bell sits here rather than in a top bar because there is no top bar,
+          and because the panel opens upward from a fixed position that does not move
+          when the rail collapses.
+        */}
+        <NotificationBell collapsed={collapsed} />
+        <InstallAppButton collapsed={collapsed} />
         <div className={cn('flex items-center gap-3 rounded-xl bg-slate-50 p-2.5', collapsed && 'justify-center bg-transparent p-0')}>
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-700 text-xs font-bold text-white">
             {userName.charAt(0).toUpperCase()}

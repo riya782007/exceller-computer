@@ -28,6 +28,7 @@ Open **Supabase Dashboard → SQL Editor → New query**. Copy and run these fil
 16. `supabase/migrations/20240101000015_invoice_payments.sql`
 17. `supabase/migrations/20240101000016_customer_records.sql`
 18. `supabase/migrations/20240101000017_job_parts.sql`
+19. `supabase/migrations/20240101000018_live_notifications.sql`
 
 Do **not** start at 00008. Do **not** run `SETUP_PART_A.sql` or `SETUP_PART_B.sql` during this baseline setup. Those are a later expanded CRM/RBAC architecture and require a separately reviewed migration plan.
 
@@ -50,7 +51,7 @@ The result must show `role = admin` and `is_active = true`.
 
 ## Verify the installation
 
-Run this after all 18 migrations:
+Run this after all 19 migrations:
 
 ```sql
 SELECT
@@ -132,6 +133,50 @@ ORDER BY fitted_to_jobs DESC
 LIMIT 10;
 ```
 
+### Confirm live alerts are recording
+
+Migration `00018` adds the notification centre and the real-time signal. The console
+degrades gracefully without it — the bell names this file instead of breaking — but
+nothing is recorded until it runs.
+
+```sql
+SELECT
+  to_regclass('public.notifications')                     AS notifications,
+  to_regclass('public.push_subscriptions')                AS push_subscriptions,
+  to_regprocedure('public.create_notification(text,text,text,text,text,text,uuid,text)') IS NOT NULL AS has_create,
+  to_regprocedure('public.mark_notifications_read(uuid[])') IS NOT NULL AS has_mark_read;
+```
+
+Then check the triggers are attached. All five must be present:
+
+```sql
+SELECT tgname, relname
+FROM pg_trigger t
+JOIN pg_class c ON c.oid = t.tgrelid
+WHERE NOT t.tgisinternal
+  AND tgname LIKE 'trg_notify%'
+ORDER BY relname, tgname;
+```
+
+The real test is to make a booking on `/book` and confirm a row appears:
+
+```sql
+SELECT kind, severity, title, created_at
+FROM public.notifications
+ORDER BY created_at DESC
+LIMIT 5;
+```
+
+**If the broadcast is unavailable**, the console still works — it falls back to
+checking every 25 seconds, and the bell says "Checking every 25s" instead of "Live".
+`realtime.send()` does not exist on older Supabase projects; the migration checks for
+it rather than assuming, so a missing function is a slower console, not a failed
+paste. To confirm which path is active:
+
+```sql
+SELECT to_regprocedure('realtime.send(jsonb,text,text,boolean)') IS NOT NULL AS broadcast_available;
+```
+
 ## Verify the booking functions are not reachable from the browser
 
 Migration `00012` creates functions that write bookings and drive their
@@ -156,7 +201,10 @@ SELECT
   has_function_privilege('anon', 'public.allocate_part_to_job(uuid,uuid,integer,uuid)', 'EXECUTE')   AS anon_allocate_part,
   has_function_privilege('anon', 'public.return_part_from_job(uuid)', 'EXECUTE')                     AS anon_return_part,
   has_function_privilege('anon', 'public.job_parts_summary(uuid)', 'EXECUTE')                        AS anon_parts_summary,
-  has_function_privilege('anon', 'public.item_allocation_history(uuid,integer)', 'EXECUTE')          AS anon_parts_history;
+  has_function_privilege('anon', 'public.item_allocation_history(uuid,integer)', 'EXECUTE')          AS anon_parts_history,
+  has_function_privilege('anon', 'public.create_notification(text,text,text,text,text,text,uuid,text)', 'EXECUTE') AS anon_create_notification,
+  has_function_privilege('anon', 'public.mark_notifications_read(uuid[])', 'EXECUTE')               AS anon_mark_read,
+  has_function_privilege('anon', 'public.unread_notification_count()', 'EXECUTE')                   AS anon_unread_count;
 ```
 
 **Every column must return `false`.** If any returns `true`, re-run the
