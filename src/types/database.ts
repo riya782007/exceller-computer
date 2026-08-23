@@ -8,6 +8,16 @@ export type Json =
 
 export type UserRole = 'admin' | 'technician' | 'customer'
 
+/**
+ * Three levels, not five.
+ *
+ * 'action' means a person must do something or money is at risk. 'urgent' means a
+ * customer is waiting right now — currently raised only when the AI agent gives up
+ * on a live visitor. Any finer gradation and everything drifts to the top level,
+ * which is the same as having no levels at all.
+ */
+export type NotificationSeverity = 'info' | 'action' | 'urgent'
+
 export type JobStatus =
   | 'received'
   | 'diagnosed'
@@ -970,11 +980,109 @@ export interface Database {
           }
         ]
       }
+      // Migration 00018. RLS is enabled with no policies: bodies quote customer
+      // names and amounts, so only service_role may read them.
+      notifications: {
+        Row: {
+          id: string
+          kind: string
+          severity: NotificationSeverity
+          title: string
+          body: string | null
+          href: string | null
+          entity_table: string | null
+          entity_id: string | null
+          dedupe_key: string | null
+          read_at: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          kind: string
+          severity?: NotificationSeverity
+          title: string
+          body?: string | null
+          href?: string | null
+          entity_table?: string | null
+          entity_id?: string | null
+          dedupe_key?: string | null
+          read_at?: string | null
+          created_at?: string
+        }
+        Update: {
+          read_at?: string | null
+        }
+        Relationships: []
+      }
+      // Dormant until a VAPID key pair exists; the table is written to from the
+      // first deploy so devices do not have to be re-enrolled later.
+      push_subscriptions: {
+        Row: {
+          id: string
+          endpoint: string
+          p256dh: string
+          auth: string
+          user_id: string | null
+          user_agent: string | null
+          failed_at: string | null
+          created_at: string
+          last_used_at: string | null
+        }
+        Insert: {
+          id?: string
+          endpoint: string
+          p256dh: string
+          auth: string
+          user_id?: string | null
+          user_agent?: string | null
+          failed_at?: string | null
+          created_at?: string
+          last_used_at?: string | null
+        }
+        Update: {
+          failed_at?: string | null
+          last_used_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'push_subscriptions_user_id_fkey'
+            columns: ['user_id']
+            isOneToOne: false
+            referencedRelation: 'profiles'
+            referencedColumns: ['id']
+          }
+        ]
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
+      // Migration 00018. Returns null when dedupe_key already existed, which is
+      // how a retried webhook is stopped from buzzing the owner twice.
+      create_notification: {
+        Args: {
+          p_kind: string
+          p_title: string
+          p_body?: string | null
+          p_href?: string | null
+          p_severity?: NotificationSeverity
+          p_entity_table?: string | null
+          p_entity_id?: string | null
+          p_dedupe_key?: string | null
+        }
+        Returns: string | null
+      }
+      unread_notification_count: {
+        Args: Record<string, never>
+        Returns: number
+      }
+      // Null ids means "mark everything read". Returns the row count so the badge
+      // can be corrected from the truth rather than an optimistic guess.
+      mark_notifications_read: {
+        Args: { p_ids?: string[] | null }
+        Returns: number
+      }
       // Deducts stock and records the allocation in one locked transaction.
       // RAISEs on insufficient stock or a job that has not been approved yet;
       // those messages are staff-facing and surfaced verbatim.

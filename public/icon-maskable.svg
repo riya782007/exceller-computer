@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Exeller Computer">
+  <!--
+    Maskable variant. Android crops app icons to whatever shape the launcher uses —
+    circle, squircle, teardrop — so the artwork is scaled into the safe zone (the
+    middle 80%). Without this the laptop would have its corners sliced off on most
+    Android phones.
+  -->
+  <defs>
+    <linearGradient id="bgm" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1d4ed8"/>
+      <stop offset="1" stop-color="#0f172a"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Full bleed: the launcher decides the shape, so the background must fill it. -->
+  <rect width="512" height="512" fill="url(#bgm)"/>
+
+  <g transform="translate(256 256) scale(0.72) translate(-256 -256)">
+    <rect x="126" y="150" width="260" height="164" rx="18" fill="none" stroke="#ffffff" stroke-width="22" stroke-linejoin="round"/>
+    <path d="M96 350h320" stroke="#ffffff" stroke-width="22" stroke-linecap="round"/>
+    <path d="M186 232l38 38 72-76" fill="none" stroke="#60a5fa" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

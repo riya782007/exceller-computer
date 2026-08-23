@@ -36,6 +36,25 @@ export function IconPulse(props: IconProps): ReactElement {
   )
 }
 
+export function IconBell(props: IconProps): ReactElement {
+  return (
+    <Svg {...props}>
+      <path d="M18 8a6 6 0 0 0-12 0c0 4.5-1.5 6-2 6.5h16c-.5-.5-2-2-2-6.5Z" />
+      <path d="M10 18.5a2.2 2.2 0 0 0 4 0" />
+    </Svg>
+  )
+}
+
+export function IconDownload(props: IconProps): ReactElement {
+  return (
+    <Svg {...props}>
+      <path d="M12 3v12" />
+      <path d="m7.5 10.5 4.5 4.5 4.5-4.5" />
+      <path d="M4 20h16" />
+    </Svg>
+  )
+}
+
 export function IconWrench(props: IconProps): ReactElement {
   return (
     <Svg {...props}>
