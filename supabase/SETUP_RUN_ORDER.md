@@ -25,6 +25,7 @@ Open **Supabase Dashboard → SQL Editor → New query**. Copy and run these fil
 13. `supabase/migrations/20240101000012_bookable_intake.sql`
 14. `supabase/migrations/20240101000013_leads_baseline.sql`
 15. `supabase/migrations/20240101000014_agent_conversations.sql`
+16. `supabase/migrations/20240101000015_invoice_payments.sql`
 
 Do **not** start at 00008. Do **not** run `SETUP_PART_A.sql` or `SETUP_PART_B.sql` during this baseline setup. Those are a later expanded CRM/RBAC architecture and require a separately reviewed migration plan.
 
@@ -47,7 +48,7 @@ The result must show `role = admin` and `is_active = true`.
 
 ## Verify the installation
 
-Run this after all 15 migrations:
+Run this after all 16 migrations:
 
 ```sql
 SELECT
@@ -64,9 +65,9 @@ SELECT
   to_regclass('public.public_agent_rate_limits') AS public_agent_rate_limits,
   to_regclass('public.bookings') AS bookings,
   to_regclass('public.service_pincodes') AS service_pincodes,
-  to_regclass('public.leads') AS leads,
   to_regclass('public.agent_conversations') AS agent_conversations,
-  to_regclass('public.agent_messages') AS agent_messages;
+  to_regclass('public.agent_messages') AS agent_messages,
+  to_regclass('public.payments') AS payments;
 ```
 
 Every column must return the matching table name, not `NULL`.
@@ -88,7 +89,9 @@ SELECT
   has_function_privilege('anon', 'public.reschedule_booking(uuid,timestamptz,timestamptz)', 'EXECUTE') AS anon_reschedule,
   has_function_privilege('anon', 'public.anonymise_stale_bookings(integer)', 'EXECUTE')              AS anon_purge,
   has_function_privilege('anon', 'public.start_agent_conversation(text)', 'EXECUTE')                 AS anon_start_chat,
-  has_function_privilege('anon', 'public.verify_agent_conversation(uuid,text)', 'EXECUTE')           AS anon_verify_chat;
+  has_function_privilege('anon', 'public.verify_agent_conversation(uuid,text)', 'EXECUTE')           AS anon_verify_chat,
+  has_function_privilege('anon', 'public.record_invoice_payment(uuid,numeric,payment_method,text,text,uuid)', 'EXECUTE') AS anon_record_payment,
+  has_function_privilege('anon', 'public.delete_invoice_payment(uuid)', 'EXECUTE')                   AS anon_delete_payment;
 ```
 
 **Every column must return `false`.** If any returns `true`, re-run the
@@ -174,6 +177,34 @@ reports which channel delivered, or exactly why nothing did. There is also
 **Check Telegram token**, which asks Telegram rather than checking that the
 variable is merely non-empty — a revoked token looks identical to a working one
 until something needs delivering.
+
+## Collect payments by UPI (no gateway, no fee)
+
+Set one variable and every invoice gains a scannable QR and a tappable link.
+
+```
+UPI_VPA=yourshop@okhdfcbank
+```
+
+Find it in your bank or payment app — it is the address people already use to pay
+you. `UPI_PAYEE_NAME` is optional and defaults to the business name.
+
+**Why not a payment gateway.** Razorpay and the rest charge roughly 2% of every
+transaction. A UPI intent link charges nothing, because there is no intermediary:
+the customer's app pays your address directly, exactly as if they had typed it in.
+On ₹5,00,000 of monthly billing that is about ₹10,000 a month kept in the business.
+
+**What it costs instead.** There is no callback, so nothing tells the software the
+money arrived. You record it on the invoice with the UTR once you see it. At a
+counter where you are watching the transfer succeed that is a keystroke you are
+already making — it would be the wrong trade for an unattended online checkout and
+the right one here.
+
+The invoice number travels into the customer's UPI app and bank statement as the
+reference, which is what makes matching a UTR to an invoice practical later.
+
+Nothing to sign up for, no keys, no approval. Run migration `00015` first so there
+is somewhere to record what you collect.
 
 ## Connect WhatsApp (Meta Cloud API)
 

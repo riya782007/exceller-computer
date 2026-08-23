@@ -7,6 +7,9 @@ import type { Database } from '@/types/database'
 import { formatCurrency, formatDate, formatDateTime } from '@/lib/utils'
 import { IconReceipt } from '@/components/admin/icons'
 import { InvoiceActions } from './invoice-actions'
+import { PaymentPanel, type PaymentRow } from './payment-panel'
+import { buildUpiLink, upiConfig } from '@/lib/payments/upi'
+import { renderUpiQrSvg } from '@/lib/payments/qr'
 
 type InvoiceRow = Pick<
   Database['public']['Tables']['invoices']['Row'],
@@ -97,6 +100,45 @@ export default async function InvoiceDetailPage({ params }: InvoiceDetailPagePro
   const invoiceItems: InvoiceItem[] = items ?? []
   const customer = invoiceRow.customer
   const job = invoiceRow.job
+
+  /*
+   * Payments. A missing `payments` table means migration 00015 has not been run —
+   * treated as "no payments recorded" rather than an error, so the rest of the
+   * invoice still renders and the panel simply offers nothing to collect with.
+   */
+  const { data: paymentRows } = await supabase
+    .from('payments')
+    .select('id, amount, method, reference, received_at, notes')
+    .eq('invoice_id', id)
+    .order('received_at', { ascending: false })
+
+  const payments: PaymentRow[] = (paymentRows ?? []).map((row) => ({
+    id: row.id,
+    amount: row.amount,
+    method: row.method,
+    reference: row.reference,
+    when: formatDateTime(row.received_at),
+    notes: row.notes,
+    // Marked by the migration's backfill so a carried-over row is never mistaken
+    // for a genuinely reconciled receipt.
+    backfilled: (row.notes ?? '').startsWith('Backfilled from the old'),
+  }))
+
+  const paid = payments.reduce((sum, payment) => sum + payment.amount, 0)
+  const balance = Math.max(invoiceRow.total - paid, 0)
+
+  /*
+   * The UPI link asks for whatever is still outstanding, not the invoice total —
+   * on a part-paid invoice a QR for the full amount would collect the deposit
+   * twice.
+   */
+  const upiTarget = balance > 0 ? balance : invoiceRow.total
+  const upi = upiConfig()
+  const upiLink = buildUpiLink(
+    { amount: upiTarget, reference: invoiceRow.invoice_number, note: `Invoice ${invoiceRow.invoice_number}` },
+    upi
+  )
+  const upiQrSvg = upiLink ? await renderUpiQrSvg(upiLink) : null
 
   const getPaymentStatusColor = (status: string): string => {
     switch (status) {
@@ -211,6 +253,19 @@ export default async function InvoiceDetailPage({ params }: InvoiceDetailPagePro
               </div>
             </div>
           </div>
+
+          {/* Collection and receipts, directly under the total it settles. */}
+          <PaymentPanel
+            invoiceId={invoiceRow.id}
+            invoiceNumber={invoiceRow.invoice_number}
+            total={invoiceRow.total}
+            status={invoiceRow.payment_status}
+            paid={paid}
+            payments={payments}
+            upiLink={upiLink}
+            upiQrSvg={upiQrSvg}
+            upiVpa={upi?.vpa ?? null}
+          />
 
           {/* Notes */}
           {invoiceRow.notes && (

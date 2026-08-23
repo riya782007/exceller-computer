@@ -31,6 +31,10 @@ const serverEnvSchema = z.object({
   TELEGRAM_CHAT_ID: z.string().min(1).optional(),
   CRON_SECRET: z.string().min(1).optional(),
 
+  // UPI collection. No gateway, so no API keys — just the shop's own address.
+  UPI_VPA: z.string().min(3).optional(),
+  UPI_PAYEE_NAME: z.string().min(1).optional(),
+
   // WhatsApp Cloud API. All optional: the site works without WhatsApp, it just
   // cannot confirm bookings or alert the owner.
   WHATSAPP_PHONE_NUMBER_ID: z.string().min(1).optional(),

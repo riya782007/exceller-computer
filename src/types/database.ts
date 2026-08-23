@@ -26,6 +26,9 @@ export type TaxType = 'intra_state' | 'inter_state'
 
 export type PaymentStatus = 'pending' | 'paid' | 'partial' | 'cancelled'
 
+/** Matches the `payment_method` enum. Order and spelling mirror SETUP_PART_B.sql. */
+export type PaymentMethod = 'cash' | 'upi' | 'card' | 'netbanking' | 'cheque' | 'credit'
+
 export type LeadStatus = 'new' | 'contacted' | 'qualified' | 'converted' | 'lost'
 
 export type MsgChannel = 'whatsapp' | 'sms' | 'email' | 'in_app'
@@ -612,6 +615,55 @@ export interface Database {
         }
         Relationships: []
       }
+      payments: {
+        Row: {
+          id: string
+          invoice_id: string | null
+          job_id: string | null
+          amount: number
+          method: PaymentMethod
+          /** UPI UTR, cheque number, card auth code. */
+          reference: string | null
+          is_deposit: boolean
+          received_by: string | null
+          received_at: string
+          notes: string | null
+        }
+        // Rows are written through record_invoice_payment() so the invoice status
+        // is recomputed in the same transaction. Listed for completeness.
+        Insert: {
+          id?: string
+          invoice_id?: string | null
+          job_id?: string | null
+          amount: number
+          method: PaymentMethod
+          reference?: string | null
+          is_deposit?: boolean
+          received_by?: string | null
+          received_at?: string
+          notes?: string | null
+        }
+        Update: {
+          reference?: string | null
+          notes?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'payments_invoice_id_fkey'
+            columns: ['invoice_id']
+            isOneToOne: false
+            referencedRelation: 'invoices'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'payments_job_id_fkey'
+            columns: ['job_id']
+            isOneToOne: false
+            referencedRelation: 'repair_jobs'
+            referencedColumns: ['id']
+          }
+        ]
+      }
       agent_conversations: {
         Row: {
           id: string
@@ -935,6 +987,35 @@ export interface Database {
         }
         Returns: boolean
       }
+      // Inserts the payment and derives invoices.payment_status from the sum, in
+      // one locked transaction. Returns
+      // { ok, payment_id, status, paid, total, balance } or { ok: false, error }.
+      record_invoice_payment: {
+        Args: {
+          p_invoice_id: string
+          p_amount: number
+          p_method: PaymentMethod
+          p_reference?: string | null
+          p_notes?: string | null
+          p_received_by?: string | null
+        }
+        Returns: Json
+      }
+      // Removes a payment recorded in error and recomputes the invoice.
+      delete_invoice_payment: {
+        Args: { p_payment_id: string }
+        Returns: Json
+      }
+      recompute_invoice_payment_status: {
+        Args: { p_invoice_id: string }
+        Returns: PaymentStatus | null
+      }
+      // Sum of remaining balances across pending and partial invoices. Computed
+      // in SQL so it cannot truncate at an application page boundary.
+      outstanding_invoice_total: {
+        Args: Record<PropertyKey, never>
+        Returns: Array<{ invoice_count: number; outstanding: number }>
+      }
       generate_invoice_number: {
         Args: Record<PropertyKey, never>
         Returns: string
@@ -1026,6 +1107,7 @@ export interface Database {
       service_mode: ServiceMode
       agent_conversation_status: AgentConversationStatus
       agent_urgency: AgentUrgency
+      payment_method: PaymentMethod
     }
     CompositeTypes: {
       [_ in never]: never
