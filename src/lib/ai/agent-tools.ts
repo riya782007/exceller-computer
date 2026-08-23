@@ -5,6 +5,7 @@ import { getAvailabilityByMode } from '@/lib/actions/bookings'
 import { generateBookingDays, resolveSlot } from '@/lib/booking/slots'
 import { SERVICES, type DeviceType } from '@/lib/catalog/services'
 import { looksHazardous, matchServices } from '@/lib/catalog/match'
+import { alertOwner } from '@/lib/whatsapp/notify'
 import type { AgentTool, ToolExecutor, ToolInvocation } from './openai-responses'
 import type { AgentBookingProposal, AgentQuote, ServiceModeValue } from '@/types/assistant'
 
@@ -480,6 +481,20 @@ export function createAgentToolRunner(context: AgentToolContext): {
           lead_id: lead.data.leadId,
         })
 
+        /*
+         * Buzz the owner. This is the moment the agent earns its keep: someone
+         * described a fault, was quoted a real price, and asked to be called. A
+         * lead that sits unseen until the console is next opened is a lead the
+         * shop down the road answers first.
+         */
+        await alertOwner({
+          headline: 'Website chat wants a call back',
+          detail:
+            `${name ?? 'Name not given'} (${phone})` +
+            `${service ? ` · ${service.name}` : ''}` +
+            `${symptom ? ` · ${symptom.slice(0, 140)}` : ''}`,
+        })
+
         return { ok: true, note: 'Saved. Confirm to the visitor that the workshop will be in touch.' }
       }
 
@@ -488,6 +503,13 @@ export function createAgentToolRunner(context: AgentToolContext): {
         const reason = readString(args, 'reason', 300) ?? 'Visitor needs a human.'
         outcome.escalated = true
         await patchConversation({ status: 'escalated', escalation_reason: reason })
+
+        // An escalation the owner does not see is just an abandoned customer.
+        await alertOwner({
+          headline: 'The website agent asked for you',
+          detail: reason,
+        })
+
         return {
           ok: true,
           note:

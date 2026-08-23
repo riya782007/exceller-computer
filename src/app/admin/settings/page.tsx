@@ -1,6 +1,8 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { whatsAppConfigStatus } from '@/lib/whatsapp/config'
+import { ownerAlertNumber } from '@/lib/whatsapp/notify'
 import { BUSINESS, siteUrl } from '@/lib/constants'
 import { DEFAULT_TAX_CONFIG } from '@/types'
 import {
@@ -64,10 +66,14 @@ export default async function SettingsPage() {
 
   // Presence of an env var is a fact we can state honestly; we never print values.
   const hasOpenAi = Boolean(process.env.OPENAI_API_KEY)
-  const hasWebhookSecret = Boolean(process.env.WEBHOOK_SIGNING_SECRET || process.env.N8N_WEBHOOK_SECRET)
-  const hasEvolution = Boolean(process.env.EVOLUTION_API_URL && process.env.EVOLUTION_API_KEY)
+
   const hasChatSalt = Boolean(process.env.PUBLIC_CHAT_RATE_LIMIT_SALT)
   const hasCustomCode = Boolean(process.env.ADMIN_ACCESS_CODE)
+
+  // Presence only — the page never prints a credential.
+  const whatsapp = whatsAppConfigStatus()
+  const hasOwnerAlerts = ownerAlertNumber() !== null
+  const hasBookingTemplate = Boolean(process.env.WHATSAPP_TEMPLATE_BOOKING_CONFIRMED)
 
   // Probe the tables the newer features depend on, so "needs migration" is a
   // measured fact rather than a guess.
@@ -148,15 +154,31 @@ export default async function SettingsPage() {
       icon: IconChat,
       name: 'WhatsApp message capture',
       payoff: 'Keeps a written record of every customer conversation instead of one person’s phone.',
-      state: hasWebhookSecret && chatReady ? 'live' : 'setup',
+      state: whatsapp.inboundReady && chatReady ? 'live' : 'setup',
       next: !chatReady
         ? chat === 'unreachable'
           ? CONNECTION_HINT
           : 'Run migration 00008 to create the conversation tables.'
-        : !hasWebhookSecret
-          ? 'Add WEBHOOK_SIGNING_SECRET in Vercel and point your provider at the webhook URL.'
-          : 'Receiving and logging messages.',
+        : !whatsapp.hasVerifyToken
+          ? 'Add WHATSAPP_VERIFY_TOKEN in Vercel, then paste the callback URL into Meta.'
+          : !whatsapp.hasAppSecret
+            ? 'Add META_APP_SECRET in Vercel. Without it every incoming message is rejected, which is deliberate — an unverified webhook can be spoofed.'
+            : 'Receiving and logging messages from Meta.',
       href: '/admin/whatsapp',
+    },
+    {
+      icon: IconChat,
+      name: 'WhatsApp notifications',
+      payoff: 'Confirms bookings for you, and tells you on your own phone when work comes in.',
+      state: whatsapp.outboundReady ? (hasOwnerAlerts ? 'live' : 'setup') : 'setup',
+      next: !whatsapp.outboundReady
+        ? 'Add WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_ACCESS_TOKEN in Vercel to send messages.'
+        : !hasOwnerAlerts
+          ? 'Add OWNER_ALERT_WHATSAPP — your personal mobile, not the business number — to be told when a booking or enquiry arrives.'
+          : hasBookingTemplate
+            ? 'Sending confirmations and alerting you on new work.'
+            : 'Working, but only for customers who messaged in the last 24 hours. Register an approved template and set WHATSAPP_TEMPLATE_BOOKING_CONFIRMED to reach everyone.',
+      href: '/admin/bookings',
     },
     {
       icon: IconImage,
@@ -349,13 +371,24 @@ export default async function SettingsPage() {
               ) : null}
               <div className="flex items-start justify-between gap-3 rounded-xl border border-slate-100 bg-white p-3">
                 <div className="min-w-0">
-                  <p className="text-[13px] font-bold text-slate-900">WhatsApp provider link</p>
+                  <p className="text-[13px] font-bold text-slate-900">WhatsApp sending</p>
                   <p className="mt-0.5 text-[11px] leading-4 text-slate-500">
-                    Needed only for sending messages automatically in a later phase.
+                    Meta Cloud API. Sends booking confirmations and alerts you when work arrives.
                   </p>
                 </div>
-                <StatusPill tone={hasEvolution ? 'success' : 'neutral'}>
-                  {hasEvolution ? 'Connected' : 'Not connected'}
+                <StatusPill tone={whatsapp.outboundReady ? 'success' : 'neutral'}>
+                  {whatsapp.outboundReady ? 'Connected' : 'Not connected'}
+                </StatusPill>
+              </div>
+              <div className="flex items-start justify-between gap-3 rounded-xl border border-slate-100 bg-white p-3">
+                <div className="min-w-0">
+                  <p className="text-[13px] font-bold text-slate-900">Alerts to your phone</p>
+                  <p className="mt-0.5 text-[11px] leading-4 text-slate-500">
+                    Your personal mobile, so a booking at 9pm reaches you and not just the console.
+                  </p>
+                </div>
+                <StatusPill tone={hasOwnerAlerts ? 'success' : 'warning'}>
+                  {hasOwnerAlerts ? 'On' : 'Off'}
                 </StatusPill>
               </div>
             </PanelBody>
