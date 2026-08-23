@@ -26,6 +26,7 @@ Open **Supabase Dashboard → SQL Editor → New query**. Copy and run these fil
 14. `supabase/migrations/20240101000013_leads_baseline.sql`
 15. `supabase/migrations/20240101000014_agent_conversations.sql`
 16. `supabase/migrations/20240101000015_invoice_payments.sql`
+17. `supabase/migrations/20240101000016_customer_records.sql`
 
 Do **not** start at 00008. Do **not** run `SETUP_PART_A.sql` or `SETUP_PART_B.sql` during this baseline setup. Those are a later expanded CRM/RBAC architecture and require a separately reviewed migration plan.
 
@@ -48,7 +49,7 @@ The result must show `role = admin` and `is_active = true`.
 
 ## Verify the installation
 
-Run this after all 16 migrations:
+Run this after all 17 migrations:
 
 ```sql
 SELECT
@@ -72,6 +73,29 @@ SELECT
 
 Every column must return the matching table name, not `NULL`.
 
+### Confirm customers no longer need a login
+
+Migration `00016` removes the foreign key that tied every customer record to a
+Supabase account. Until it is run, no customer can exist — so no repair job and no
+invoice can be created, and every booking fails to convert.
+
+This must return **zero rows**:
+
+```sql
+SELECT conname
+FROM pg_constraint
+WHERE conrelid = 'public.profiles'::regclass
+  AND contype = 'f'
+  AND confrelid = 'auth.users'::regclass;
+```
+
+Then check the customer picker has something in it, after adding one at
+`/admin/customers/new`:
+
+```sql
+SELECT count(*) AS customers FROM public.profiles WHERE role = 'customer';
+```
+
 ## Verify the booking functions are not reachable from the browser
 
 Migration `00012` creates functions that write bookings and drive their
@@ -91,7 +115,8 @@ SELECT
   has_function_privilege('anon', 'public.start_agent_conversation(text)', 'EXECUTE')                 AS anon_start_chat,
   has_function_privilege('anon', 'public.verify_agent_conversation(uuid,text)', 'EXECUTE')           AS anon_verify_chat,
   has_function_privilege('anon', 'public.record_invoice_payment(uuid,numeric,payment_method,text,text,uuid)', 'EXECUTE') AS anon_record_payment,
-  has_function_privilege('anon', 'public.delete_invoice_payment(uuid)', 'EXECUTE')                   AS anon_delete_payment;
+  has_function_privilege('anon', 'public.delete_invoice_payment(uuid)', 'EXECUTE')                   AS anon_delete_payment,
+  has_function_privilege('anon', 'public.upsert_customer(text,text,text,text)', 'EXECUTE')           AS anon_upsert_customer;
 ```
 
 **Every column must return `false`.** If any returns `true`, re-run the

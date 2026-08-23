@@ -262,9 +262,12 @@ export async function saveBookingNote(input: {
 const CONVERT_ERRORS: Record<string, string> = {
   not_found: 'That booking no longer exists. Reload the page.',
   not_confirmed: 'Confirm the booking before turning it into a repair job.',
-  no_customer: 'No customer record matches this phone number. Add the customer first, then convert.',
-  ambiguous_customer:
-    'More than one customer record shares this phone number. Merge the duplicates first so the device is attached to the right person.',
+  // The customer is created from the booking now, so 'no_customer' and
+  // 'ambiguous_customer' are gone. What can still fail is the booking's own
+  // details being unusable — which points at the booking, not at a missing record.
+  invalid_phone: 'This booking has an unusable phone number, so no customer record could be opened for it.',
+  invalid_name: 'This booking has no usable name, so no customer record could be opened for it.',
+  customer_failed: 'The customer record could not be opened. Try again, or add the customer manually first.',
 }
 
 export interface ConversionResult {
@@ -272,16 +275,27 @@ export interface ConversionResult {
   jobCardNumber: string
   /** True when the booking had already been converted, so this was a no-op. */
   already: boolean
+  /**
+   * True when a new customer record was opened from the booking's details.
+   *
+   * Worth telling the owner: the system just created a record on his behalf, and
+   * silently doing that is how people stop trusting a tool.
+   */
+  customerCreated: boolean
 }
 
 /**
  * Turns a confirmed booking into a repair job.
  *
- * All of it — matching the customer on the canonical phone number, inserting the
- * job, flipping the booking to `converted` and storing the link — happens inside
+ * All of it — finding or creating the customer, inserting the job, flipping the
+ * booking to `converted` and storing the link — happens inside
  * `convert_booking_to_job()`. Doing it in steps from here meant a double-click
  * created two jobs, and a failure between the insert and the transition left an
  * orphan job with the booking still showing as confirmed.
+ *
+ * Since migration 00016 the customer is created from the booking rather than
+ * required to exist first. Requiring it was a dead end: `profiles` needed a
+ * Supabase login, so no customer could exist and every conversion failed.
  */
 export async function convertBookingToJob(bookingId: string): Promise<ActionResult<ConversionResult>> {
   try {
@@ -312,7 +326,19 @@ export async function convertBookingToJob(bookingId: string): Promise<ActionResu
 
     revalidate()
     revalidatePath('/admin/jobs')
-    return { success: true, data: { jobId, jobCardNumber, already: result.already === true } }
+    // A customer may have just been opened, so the list and the pickers change.
+    revalidatePath('/admin/customers')
+    revalidatePath('/admin/jobs/new')
+
+    return {
+      success: true,
+      data: {
+        jobId,
+        jobCardNumber,
+        already: result.already === true,
+        customerCreated: result.customer_created === true,
+      },
+    }
   } catch {
     return { success: false, error: NOT_AUTHORISED }
   }

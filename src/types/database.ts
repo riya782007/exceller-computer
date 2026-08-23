@@ -1077,6 +1077,31 @@ export interface Database {
         Args: { p_raw: string }
         Returns: string
       }
+      // Finds a customer by canonical phone or creates one, serialised on the
+      // number so two staff cannot both create the same walk-in.
+      // Returns { ok, id, created, phone } or { ok: false, error }.
+      upsert_customer: {
+        Args: {
+          p_full_name: string
+          p_phone: string
+          p_email?: string | null
+          p_address?: string | null
+        }
+        Returns: Json
+      }
+      // A customer's history in one query, so the console does not fetch every
+      // job and invoice just to add up two numbers.
+      customer_summary: {
+        Args: { p_customer_id: string }
+        Returns: Array<{
+          job_count: number
+          open_job_count: number
+          invoice_count: number
+          lifetime_billed: number
+          outstanding: number
+          last_seen: string | null
+        }>
+      }
       // Issues a conversation and returns its one-time token:
       // { ok, id, token }. The token is not recoverable afterwards.
       start_agent_conversation: {
