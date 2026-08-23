@@ -30,6 +30,7 @@ Open **Supabase Dashboard → SQL Editor → New query**. Copy and run these fil
 18. `supabase/migrations/20240101000017_job_parts.sql`
 19. `supabase/migrations/20240101000018_live_notifications.sql`
 20. `supabase/migrations/20240101000019_geolocation.sql`
+21. `supabase/migrations/20240101000020_field_units.sql`
 
 Do **not** start at 00008. Do **not** run `SETUP_PART_A.sql` or `SETUP_PART_B.sql` during this baseline setup. Those are a later expanded CRM/RBAC architecture and require a separately reviewed migration plan.
 
@@ -52,7 +53,7 @@ The result must show `role = admin` and `is_active = true`.
 
 ## Verify the installation
 
-Run this after all 20 migrations:
+Run this after all 21 migrations:
 
 ```sql
 SELECT
@@ -233,6 +234,52 @@ tens of metres. **Nothing in the console shows a distance without also showing w
 of the two it came from** — a 2 km guess and a 20 m fix occupy the same columns, and
 treating them alike sends a technician to the wrong street.
 
+### Confirm dispatch is installed
+
+Migration `00021` — file `20240101000020_field_units.sql` — makes technicians and
+partner shops dispatchable, and gives repair jobs a location of their own.
+
+```sql
+SELECT
+  to_regprocedure('public.nearest_field_units(numeric,numeric,service_mode,text,integer)') IS NOT NULL AS has_nearest,
+  to_regprocedure('public.field_unit_roster()')                        IS NOT NULL AS has_roster,
+  to_regprocedure('public.assign_job_to_unit(uuid,uuid,boolean)')       IS NOT NULL AS has_assign,
+  to_regprocedure('public.set_unit_duty(uuid,boolean)')                IS NOT NULL AS has_duty,
+  EXISTS (SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'profiles' AND column_name = 'unit_kind') AS has_unit_kind,
+  EXISTS (SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'repair_jobs' AND column_name = 'service_latitude') AS has_job_geo;
+```
+
+All six must be `true`.
+
+Existing technicians are converted to in-house units automatically. Check who is now
+dispatchable, and note that a unit with no `base_latitude` can still be assigned by
+hand but will always rank last — a distance measured from a place nobody works from
+would be worse than no distance at all:
+
+```sql
+SELECT full_name, unit_kind, base_pincode, base_latitude IS NOT NULL AS can_be_ranked,
+       service_radius_km, on_duty, is_active, array_length(skills, 1) AS skill_count
+FROM public.profiles
+WHERE unit_kind IS NOT NULL
+ORDER BY is_active DESC, full_name;
+```
+
+Then confirm jobs picked up their location. Jobs converted from a booking before this
+migration were backfilled:
+
+```sql
+SELECT job_card_number, service_mode, service_pincode, service_geo_source, distance_km
+FROM public.repair_jobs
+WHERE service_latitude IS NOT NULL
+ORDER BY received_at DESC
+LIMIT 10;
+```
+
+A walk-in job legitimately has no service location — the customer brings the device
+in. Only `pickup_drop` and `on_site` jobs need one.
+
 ## Verify the booking functions are not reachable from the browser
 
 Migration `00012` creates functions that write bookings and drive their
@@ -263,7 +310,11 @@ SELECT
   has_function_privilege('anon', 'public.unread_notification_count()', 'EXECUTE')                   AS anon_unread_count,
   has_function_privilege('anon', 'public.set_booking_location(text,numeric,numeric,numeric)', 'EXECUTE') AS anon_set_location,
   has_function_privilege('anon', 'public.refine_pincode_centroid(text,numeric,numeric,numeric)', 'EXECUTE') AS anon_refine_centroid,
-  has_function_privilege('anon', 'public.field_visits_for_day(date)', 'EXECUTE')                    AS anon_field_visits;
+  has_function_privilege('anon', 'public.field_visits_for_day(date)', 'EXECUTE')                    AS anon_field_visits,
+  has_function_privilege('anon', 'public.nearest_field_units(numeric,numeric,service_mode,text,integer)', 'EXECUTE') AS anon_nearest_units,
+  has_function_privilege('anon', 'public.field_unit_roster()', 'EXECUTE')                           AS anon_roster,
+  has_function_privilege('anon', 'public.assign_job_to_unit(uuid,uuid,boolean)', 'EXECUTE')          AS anon_assign,
+  has_function_privilege('anon', 'public.set_unit_duty(uuid,boolean)', 'EXECUTE')                    AS anon_set_duty;
 ```
 
 **Every column must return `false`.** If any returns `true`, re-run the

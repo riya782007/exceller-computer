@@ -8,6 +8,8 @@ import { formatCurrency, formatDateTime } from '@/lib/utils'
 import { getStatusColor, getStatusLabel } from '@/lib/utils/job-status'
 import { JobWorkspace } from './job-workspace'
 import { PartsPanel, type FittedPart, type StockOption } from './parts-panel'
+import { DispatchPanel } from './dispatch-panel'
+import type { JobLocation } from '@/lib/actions/field-units'
 
 type JobDetail = Pick<
   Database['public']['Tables']['repair_jobs']['Row'],
@@ -25,6 +27,14 @@ type JobDetail = Pick<
   | 'received_at'
   | 'updated_at'
   | 'notes'
+  // Migration 00020. Populated from the originating booking by a trigger.
+  | 'service_mode'
+  | 'service_address'
+  | 'service_pincode'
+  | 'service_latitude'
+  | 'service_longitude'
+  | 'service_geo_source'
+  | 'distance_km'
 > & {
   customer: Pick<Database['public']['Tables']['profiles']['Row'], 'full_name' | 'email' | 'phone' | 'address'> | null
   technician: Pick<Database['public']['Tables']['profiles']['Row'], 'full_name'> | null
@@ -46,6 +56,8 @@ export default async function RepairJobPage({ params }: { params: Promise<{ id: 
       id, job_card_number, device_type, device_brand, device_model, serial_number,
       reported_fault, diagnosis, estimated_cost, final_cost, status, received_at,
       updated_at, notes,
+      service_mode, service_address, service_pincode, service_latitude, service_longitude,
+      service_geo_source, distance_km,
       customer:profiles!repair_jobs_customer_id_fkey(full_name, email, phone, address),
       technician:profiles!repair_jobs_technician_id_fkey(full_name)
     `)
@@ -69,6 +81,22 @@ export default async function RepairJobPage({ params }: { params: Promise<{ id: 
    * migration 00017 has not been run, and the job card is still worth showing
    * without its parts list rather than 500-ing on the whole page.
    */
+  /*
+   * Passed to the dispatch panel so it can show the job's address and distance
+   * immediately, before its own fetch resolves. Every field is optional-chained
+   * because migration 00020 may not have been run, in which case these columns do not
+   * exist and the select above simply returns them as undefined.
+   */
+  const jobLocation: JobLocation = {
+    latitude: job.service_latitude ?? null,
+    longitude: job.service_longitude ?? null,
+    address: job.service_address ?? null,
+    pincode: job.service_pincode ?? null,
+    geoSource: job.service_geo_source ?? null,
+    distanceKm: job.distance_km ?? null,
+    mode: job.service_mode ?? null,
+  }
+
   const [partsResult, stockResult] = await Promise.all([
     reader.supabase
       .from('job_parts_allocated')
@@ -119,6 +147,11 @@ export default async function RepairJobPage({ params }: { params: Promise<{ id: 
         <div className="space-y-6">
           <JobWorkspace jobId={job.id} status={job.status} diagnosis={job.diagnosis} estimatedCost={job.estimated_cost} finalCost={job.final_cost} notes={job.notes} />
           <PartsPanel jobId={job.id} status={job.status} fitted={fitted} stock={stock} />
+          {/*
+            Dispatch sits under the parts panel rather than in the aside: choosing who
+            takes a job is a decision, and the aside is reference material.
+          */}
+          <DispatchPanel jobId={job.id} currentUnitName={job.technician?.full_name ?? null} initialLocation={jobLocation} />
         </div>
         <aside className="space-y-6"><section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"><h2 className="text-sm font-bold uppercase tracking-wider text-slate-500">Device intake</h2><dl className="mt-5 space-y-4 text-sm"><div><dt className="text-slate-500">Device</dt><dd className="mt-1 font-semibold text-slate-950">{job.device_type} · {job.device_brand} {job.device_model || ''}</dd></div><div><dt className="text-slate-500">Serial / tag</dt><dd className="mt-1 font-mono text-slate-800">{job.serial_number || 'Not recorded'}</dd></div><div><dt className="text-slate-500">Reported fault</dt><dd className="mt-1 whitespace-pre-wrap leading-6 text-slate-800">{job.reported_fault}</dd></div><div><dt className="text-slate-500">Assigned technician</dt><dd className="mt-1 font-semibold text-slate-800">{job.technician?.full_name || 'Unassigned'}</dd></div></dl></section><section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"><h2 className="text-sm font-bold uppercase tracking-wider text-slate-500">Customer</h2>{job.customer ? <div className="mt-5 space-y-2 text-sm"><p className="font-bold text-slate-950">{job.customer.full_name}</p>{job.customer.phone && <a href={`tel:${job.customer.phone}`} className="block font-semibold text-brand-700 hover:text-brand-900">{job.customer.phone}</a>}{job.customer.email && <a href={`mailto:${job.customer.email}`} className="block text-slate-700 hover:text-brand-700">{job.customer.email}</a>}{job.customer.address && <p className="pt-2 leading-6 text-slate-600">{job.customer.address}</p>}</div> : <p className="mt-5 text-sm text-slate-500">Customer details are unavailable.</p>}</section><section className="rounded-2xl border border-slate-200 bg-slate-950 p-6 text-white"><p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-400">Financial snapshot</p><div className="mt-4 grid grid-cols-2 gap-4"><div><p className="text-xs text-slate-400">Estimate</p><p className="mt-1 text-lg font-black">{job.estimated_cost === null ? '—' : formatCurrency(job.estimated_cost)}</p></div><div><p className="text-xs text-slate-400">Final cost</p><p className="mt-1 text-lg font-black">{job.final_cost === null ? '—' : formatCurrency(job.final_cost)}</p></div></div>{partsRevenue > 0 ? <div className="mt-4 border-t border-white/10 pt-3"><p className="text-xs text-slate-400">Parts fitted</p><p className="mt-1 text-sm font-bold">{formatCurrency(partsRevenue)}</p>{/* Flagged when the final cost does not cover the parts, which usually means the final cost has not been updated since fitting them. */}{job.final_cost !== null && job.final_cost < partsRevenue ? <p className="mt-1 text-[11px] leading-4 text-amber-300">Final cost is below the parts total — check it before invoicing.</p> : null}</div> : null}</section></aside>
       </div>
