@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
-import { createServerSupabaseClient } from '@/lib/supabase/server'
+import { adminConsoleReader } from '@/lib/supabase/console'
+import { ConsoleUnavailable } from '@/components/admin/ui'
 import type { Database } from '@/types/database'
 import { formatCurrency } from '@/lib/utils'
 
@@ -10,8 +11,12 @@ export const metadata: Metadata = {
   title: 'Inventory',
 }
 
+export const dynamic = 'force-dynamic'
+
 export default async function InventoryPage() {
-  const supabase = await createServerSupabaseClient()
+  const result = await adminConsoleReader()
+  if (!result.ready) return <ConsoleUnavailable reason={result.reason} subject="stock" />
+  const supabase = result.reader.supabase
 
   const { data: items, error } = await supabase
     .from('inventory_items')

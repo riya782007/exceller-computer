@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
-import { createServerSupabaseClient } from '@/lib/supabase/server'
+import { adminConsoleReader } from '@/lib/supabase/console'
+import { ConsoleUnavailable } from '@/components/admin/ui'
 import type { Database } from '@/types/database'
 import { formatCurrency, formatDateTime } from '@/lib/utils'
 import { LeadStatusSelect } from './lead-status-select'
@@ -8,8 +9,12 @@ type Lead = Pick<Database['public']['Tables']['leads']['Row'], 'id' | 'full_name
 
 export const metadata: Metadata = { title: 'Leads' }
 
+export const dynamic = 'force-dynamic'
+
 export default async function LeadsPage() {
-  const supabase = await createServerSupabaseClient()
+  const result = await adminConsoleReader()
+  if (!result.ready) return <ConsoleUnavailable reason={result.reason} subject="enquiries" />
+  const supabase = result.reader.supabase
   const { data, error } = await supabase.from('leads').select('id, full_name, phone, email, device_type, brand, issue_summary, service_interest, estimated_value, source, status, created_at').order('created_at', { ascending: false }).limit(100)
   if (error) return <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">Could not load leads: {error.message}</div>
   const leads: Lead[] = data ?? []

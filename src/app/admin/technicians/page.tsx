@@ -1,13 +1,18 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
-import { createServerSupabaseClient } from '@/lib/supabase/server'
+import { adminConsoleReader } from '@/lib/supabase/console'
+import { ConsoleUnavailable } from '@/components/admin/ui'
 
 export const metadata: Metadata = {
   title: 'Technicians',
 }
 
+export const dynamic = 'force-dynamic'
+
 export default async function TechniciansPage() {
-  const supabase = await createServerSupabaseClient()
+  const result = await adminConsoleReader()
+  if (!result.ready) return <ConsoleUnavailable reason={result.reason} subject="technicians" />
+  const supabase = result.reader.supabase
 
   const { data: technicians, error } = await supabase
     .from('profiles')

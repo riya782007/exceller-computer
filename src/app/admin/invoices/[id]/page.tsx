@@ -1,7 +1,8 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { createServerSupabaseClient } from '@/lib/supabase/server'
+import { adminConsoleReader } from '@/lib/supabase/console'
+import { ConsoleUnavailable } from '@/components/admin/ui'
 import type { Database } from '@/types/database'
 import { formatCurrency, formatDate, formatDateTime } from '@/lib/utils'
 import { IconReceipt } from '@/components/admin/icons'
@@ -44,13 +45,17 @@ export const metadata: Metadata = {
   title: 'Invoice Detail',
 }
 
+export const dynamic = 'force-dynamic'
+
 interface InvoiceDetailPageProps {
   params: Promise<{ id: string }>
 }
 
 export default async function InvoiceDetailPage({ params }: InvoiceDetailPageProps) {
   const { id } = await params
-  const supabase = await createServerSupabaseClient()
+  const result = await adminConsoleReader()
+  if (!result.ready) return <ConsoleUnavailable reason={result.reason} subject="this invoice" />
+  const supabase = result.reader.supabase
 
   // Fetch invoice with customer and job details
   const { data: invoice, error } = await supabase

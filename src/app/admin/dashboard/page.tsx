@@ -5,18 +5,23 @@ import { getCurrentUser } from '@/lib/auth/require-role'
 import { BUSINESS } from '@/lib/constants'
 import { formatCurrency } from '@/lib/utils'
 import { businessHour, startOfBusinessDayIso, telHref, whatsAppHref } from '@/lib/utils/phone'
+import { formatSlotRange } from '@/lib/booking/slots'
+import type { ServiceMode } from '@/types'
 import {
   IconArrowRight,
   IconBolt,
+  IconCalendar,
   IconChat,
   IconClock,
   IconGlobe,
   IconInbox,
+  IconPhone,
   IconPlus,
   IconReceipt,
   IconSparkle,
   IconTarget,
   IconTrendUp,
+  IconWhatsApp,
   IconWrench,
 } from '@/components/admin/icons'
 import {
@@ -39,6 +44,12 @@ const MINUTE = 60 * 1000
 const HOUR = 60 * MINUTE
 /** Rows fetched for the inbox. Metrics use exact counts, never this slice. */
 const INBOX_FETCH_LIMIT = 25
+
+const BOOKING_MODE_LABEL: Record<ServiceMode, string> = {
+  walk_in: 'Walk-in',
+  pickup_drop: 'Pickup & drop',
+  on_site: 'On-site',
+}
 
 function waitLabel(createdAt: string, answered: boolean): { label: string; urgency: InboxLead['urgency'] } {
   const elapsed = Date.now() - new Date(createdAt).getTime()
@@ -129,9 +140,23 @@ export default async function DashboardPage() {
   }
 
   const dayStart = startOfBusinessDayIso()
+  // End of the same IST day, so "today's schedule" means the calendar day the
+  // owner is standing in rather than the next 24 hours.
+  const dayEnd = new Date(new Date(dayStart).getTime() + 24 * HOUR).toISOString()
 
-  const [activeJobs, readyJobs, lowStock, escalations, leadRows, newLeadCount, openLeadCount, wonCount, lostCount] =
-    await Promise.all([
+  const [
+    activeJobs,
+    readyJobs,
+    lowStock,
+    escalations,
+    leadRows,
+    newLeadCount,
+    openLeadCount,
+    wonCount,
+    lostCount,
+    unconfirmedBookings,
+    todayBookingRows,
+  ] = await Promise.all([
       supabase.from('repair_jobs').select('id', { count: 'exact', head: true }).not('status', 'in', '(delivered,cancelled)'),
       supabase.from('repair_jobs').select('id', { count: 'exact', head: true }).eq('status', 'ready'),
       supabase.from('inventory_items').select('id', { count: 'exact', head: true }).lte('quantity', 2),
@@ -158,6 +183,22 @@ export default async function DashboardPage() {
       isOwner
         ? supabase.from('leads').select('id', { count: 'exact', head: true }).eq('status', 'lost')
         : Promise.resolve({ count: null, error: null }),
+      // A booking the customer made but nobody has answered is the most
+      // time-sensitive thing on this screen: they chose a slot and do not yet
+      // know whether they have it.
+      isOwner
+        ? supabase.from('bookings').select('id', { count: 'exact', head: true }).eq('status', 'requested')
+        : Promise.resolve({ count: null, error: null }),
+      isOwner
+        ? supabase
+            .from('bookings')
+            .select('id, reference, full_name, phone, mode, service_slug, device_brand, device_type, slot_start, slot_end, status')
+            .in('status', ['requested', 'confirmed'])
+            .gte('slot_start', dayStart)
+            .lt('slot_start', dayEnd)
+            .order('slot_start', { ascending: true })
+            .limit(8)
+        : Promise.resolve({ data: null, error: null }),
     ])
 
   const [pendingMoney, todayMoney] = await Promise.all([
@@ -169,6 +210,28 @@ export default async function DashboardPage() {
   const jobsUnavailable = Boolean(activeJobs.error || readyJobs.error)
   const stockUnavailable = Boolean(lowStock.error)
   const chatUnavailable = Boolean(escalations.error)
+  // Treat a missing bookings table as "not set up" rather than "no bookings",
+  // so the owner is never reassured by a zero that is really an error.
+  const bookingsUnavailable = isOwner && Boolean(unconfirmedBookings.error || todayBookingRows.error)
+
+  const toConfirm = unconfirmedBookings.count ?? 0
+  const todaySchedule = (todayBookingRows.data ?? []).map((row) => ({
+    id: row.id,
+    reference: row.reference,
+    name: row.full_name,
+    when: formatSlotRange(row.slot_start, row.slot_end),
+    what:
+      [row.device_brand, row.device_type].filter(Boolean).join(' ') ||
+      row.service_slug?.replace(/-/g, ' ') ||
+      'Device to be diagnosed',
+    mode: BOOKING_MODE_LABEL[row.mode] ?? row.mode,
+    awaiting: row.status === 'requested',
+    telHref: telHref(row.phone),
+    whatsappHref: whatsAppHref(
+      row.phone,
+      `Hello ${row.full_name}, this is ${BUSINESS.name} about your booking ${row.reference}.`
+    ),
+  }))
 
   const openLeads = leadRows.data ?? []
   const unansweredTotal = newLeadCount.count ?? 0
@@ -244,8 +307,16 @@ export default async function DashboardPage() {
                 <StatusPill tone="neutral" className="bg-white/10 text-white ring-white/20">
                   <IconTrendUp className="h-3 w-3" />
                   {todayMoney.total > 0
-                    ? `${formatCurrency(todayMoney.total)} invoiced &amp; paid today`
+                    ? // Inside a template string, not JSX text — an HTML entity
+                      // here renders literally as "&amp;".
+                      `${formatCurrency(todayMoney.total)} invoiced & paid today`
                     : 'Nothing invoiced and paid today yet'}
+                </StatusPill>
+              ) : null}
+              {toConfirm > 0 ? (
+                <StatusPill tone="warning" className="bg-rose-400/15 text-rose-100 ring-rose-300/30">
+                  <IconCalendar className="h-3 w-3" />
+                  {toConfirm} booking{toConfirm === 1 ? '' : 's'} to confirm
                 </StatusPill>
               ) : null}
               {!chatUnavailable && (escalations.count ?? 0) > 0 ? (
@@ -264,13 +335,30 @@ export default async function DashboardPage() {
           </div>
 
           <div className="flex flex-wrap gap-2.5">
+            {/* "Book a repair" was misleading: this opens an intake job card for
+                a device already on the counter. Customer-made bookings are a
+                separate queue, linked below. */}
             <Link
               href="/admin/jobs/new"
               className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-[13px] font-bold text-slate-900 transition hover:bg-brand-50"
             >
               <IconPlus className="h-4 w-4" />
-              Book a repair
+              New job card
             </Link>
+            {isOwner ? (
+              <Link
+                href="/admin/bookings"
+                className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-[13px] font-bold text-white transition hover:bg-white/20"
+              >
+                <IconCalendar className="h-4 w-4" />
+                Bookings
+                {toConfirm > 0 ? (
+                  <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-black leading-none">
+                    {toConfirm}
+                  </span>
+                ) : null}
+              </Link>
+            ) : null}
             {isOwner ? (
               <Link
                 href="/admin/agent"
@@ -427,6 +515,96 @@ export default async function DashboardPage() {
         </Panel>
 
         <div className="flex flex-col gap-6">
+          {/* Who is arriving today, in slot order — the one thing the owner needs
+              before opening the shutter. */}
+          {isOwner ? (
+            <Panel className="animate-rise overflow-hidden">
+              <PanelHeader
+                icon={IconCalendar}
+                title="Today's schedule"
+                hint="Slots customers booked on the website, earliest first."
+                action={
+                  <Link
+                    href="/admin/bookings"
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-700 transition hover:text-brand-900"
+                  >
+                    All bookings
+                    <IconArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                }
+              />
+              {bookingsUnavailable ? (
+                <PanelBody>
+                  <NoticeBanner tone="warning" title="Bookings are not set up yet">
+                    Run <span className="font-mono">20240101000012_bookable_intake.sql</span> in the Supabase SQL editor
+                    to accept online bookings. Counts are hidden so an empty list cannot be mistaken for no demand.
+                  </NoticeBanner>
+                </PanelBody>
+              ) : todaySchedule.length === 0 ? (
+                <PanelBody>
+                  <EmptyState
+                    icon={IconCalendar}
+                    title="Nothing booked for today"
+                    description="When a customer picks a two-hour window on the website it appears here with their number, so you can confirm before they arrive."
+                    action={
+                      <Link
+                        href="/book"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+                      >
+                        <IconGlobe className="h-3.5 w-3.5" />
+                        View the booking page
+                      </Link>
+                    }
+                  />
+                </PanelBody>
+              ) : (
+                <ul className="divide-y divide-slate-100">
+                  {todaySchedule.map((slot) => (
+                    <li key={slot.id} className="flex items-start gap-3 px-5 py-3.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-[13px] font-bold text-slate-900">{slot.when}</p>
+                          {slot.awaiting ? (
+                            <StatusPill tone="warning">Confirm</StatusPill>
+                          ) : (
+                            <StatusPill tone="success">Confirmed</StatusPill>
+                          )}
+                        </div>
+                        <p className="mt-0.5 truncate text-xs text-slate-600">
+                          {slot.name} · {slot.mode} · {slot.what}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {slot.whatsappHref ? (
+                          <a
+                            href={slot.whatsappHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`WhatsApp ${slot.name}`}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-whatsapp-deep text-white transition hover:bg-whatsapp-dark"
+                          >
+                            <IconWhatsApp className="h-3.5 w-3.5" />
+                          </a>
+                        ) : null}
+                        {slot.telHref ? (
+                          <a
+                            href={slot.telHref}
+                            aria-label={`Call ${slot.name}`}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+                          >
+                            <IconPhone className="h-3.5 w-3.5" />
+                          </a>
+                        ) : null}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Panel>
+          ) : null}
+
           {/* What the software is doing for the owner while they work */}
           <Panel className="animate-rise">
             <PanelHeader
@@ -442,6 +620,21 @@ export default async function DashboardPage() {
                 detail="Explains services and price ranges in English, Hindi and Hinglish, then hands over to you."
                 href="/admin/agent/studio"
                 enabled={isOwner}
+              />
+              <AutomationRow
+                icon={IconCalendar}
+                title="Online booking"
+                value={
+                  bookingsUnavailable
+                    ? 'Status unavailable'
+                    : toConfirm > 0
+                      ? `${toConfirm} waiting for you`
+                      : 'Taking slot requests'
+                }
+                detail="Customers pick a two-hour window themselves. Capacity is checked before you are asked to confirm."
+                href="/admin/bookings"
+                enabled={isOwner}
+                alert={bookingsUnavailable || toConfirm > 0}
               />
               <AutomationRow
                 icon={IconChat}
@@ -473,6 +666,16 @@ export default async function DashboardPage() {
           <Panel className="animate-rise">
             <PanelHeader icon={IconClock} title="Needs attention" hint="Small gaps that quietly cost you revenue." />
             <PanelBody className="space-y-2.5">
+              {isOwner ? (
+                <AttentionRow
+                  label="Bookings not yet confirmed"
+                  count={toConfirm}
+                  unavailable={bookingsUnavailable}
+                  copy="The customer picked a slot and is still waiting to hear if they have it."
+                  href="/admin/bookings"
+                  good="Every slot request has an answer."
+                />
+              ) : null}
               <AttentionRow
                 label="Devices ready for pickup"
                 count={readyJobs.count ?? 0}
