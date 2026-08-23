@@ -137,6 +137,13 @@ const navGroups: NavGroup[] = [
         exact: true,
       },
       {
+        name: 'Conversations',
+        href: '/admin/agent/conversations',
+        icon: IconChat,
+        purpose: 'Faults the AI diagnosed, and who to call back',
+        roles: ['admin'],
+      },
+      {
         name: 'Website Agent',
         href: '/admin/agent/studio',
         icon: IconGlobe,

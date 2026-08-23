@@ -3,7 +3,12 @@
 import Link from 'next/link'
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
-import type { PublicChatLanguage, VisitorRecommendation } from '@/types/assistant'
+import type {
+  AgentBookingProposal,
+  AgentQuote,
+  PublicChatLanguage,
+  VisitorRecommendation,
+} from '@/types/assistant'
 import {
   IconArrowRight,
   IconCheck,
@@ -136,6 +141,18 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
   const [listening, setListening] = useState(false)
   const [voiceConsent, setVoiceConsent] = useState(false)
 
+  /**
+   * Conversation identity, issued by the server on the first turn. Held in state
+   * rather than storage: it is scoped to this panel session, and a token that
+   * survives in localStorage is a token that leaks to the next person using a
+   * shared machine.
+   */
+  const [conversation, setConversation] = useState<{ id: string; token: string } | null>(null)
+  /** The real catalog band the agent quoted. Never model-generated text. */
+  const [quote, setQuote] = useState<AgentQuote | null>(null)
+  /** A window the agent put forward. The visitor confirms it; the agent cannot. */
+  const [proposal, setProposal] = useState<AgentBookingProposal | null>(null)
+
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null)
   const dialogRef = useRef<HTMLDivElement | null>(null)
   const closeRef = useRef<HTMLButtonElement | null>(null)
@@ -214,6 +231,11 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
     setRecommendations([])
     setActions([])
     setError(null)
+    // A language switch restarts the transcript, so the old conversation, quote
+    // and proposal no longer describe what is on screen.
+    setConversation(null)
+    setQuote(null)
+    setProposal(null)
     recognitionRef.current?.stop()
   }
 
@@ -238,13 +260,28 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
       const response = await fetch('/api/public-chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: value, language, history }),
+        body: JSON.stringify({
+          message: value,
+          language,
+          history,
+          conversationId: conversation?.id,
+          conversationToken: conversation?.token,
+        }),
         signal: controller.signal,
       })
       const result: unknown = await response.json().catch(() => null)
       const data =
         typeof result === 'object' && result !== null
-          ? (result as { answer?: unknown; error?: unknown; recommendations?: unknown; actions?: unknown })
+          ? (result as {
+              answer?: unknown
+              error?: unknown
+              recommendations?: unknown
+              actions?: unknown
+              conversationId?: unknown
+              conversationToken?: unknown
+              quote?: unknown
+              proposal?: unknown
+            })
           : null
 
       if (!response.ok || !data || typeof data.answer !== 'string') {
@@ -256,9 +293,20 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
         return
       }
 
+      // The token arrives only on the turn that created the conversation, so it
+      // is stored once and echoed thereafter.
+      if (typeof data.conversationId === 'string' && typeof data.conversationToken === 'string') {
+        setConversation({ id: data.conversationId, token: data.conversationToken })
+      }
+
       setMessages((current) => [...current, { role: 'assistant', content: data.answer as string }])
       setRecommendations(Array.isArray(data.recommendations) ? (data.recommendations as VisitorRecommendation[]) : [])
       setActions(Array.isArray(data.actions) ? (data.actions as AgentAction[]) : [])
+      // Quote and proposal persist until replaced: the agent may talk for a few
+      // turns after quoting, and clearing the price card mid-conversation would
+      // look like the number had been withdrawn.
+      if (data.quote && typeof data.quote === 'object') setQuote(data.quote as AgentQuote)
+      if (data.proposal && typeof data.proposal === 'object') setProposal(data.proposal as AgentBookingProposal)
     } catch (caught) {
       setError(
         caught instanceof DOMException && caught.name === 'AbortError'
@@ -415,6 +463,69 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
           {error ? (
             <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-900">
               {error}
+            </div>
+          ) : null}
+
+          {/* The band the agent quoted, shown as data rather than prose so the
+              visitor can see exactly what was promised and what was not. */}
+          {quote ? (
+            <div className="reveal rounded-2xl border border-brand-200 bg-brand-50/60 p-3.5">
+              <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-brand-700">Indicative price</p>
+              <p className="mt-1.5 text-sm font-bold text-slate-900">{quote.serviceName}</p>
+              <p className="mt-1 text-lg font-black tracking-tight text-slate-950">
+                ₹{quote.priceMin.toLocaleString('en-IN')} – ₹{quote.priceMax.toLocaleString('en-IN')}
+              </p>
+              <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-600">
+                {quote.turnaroundHours > 0 ? (
+                  <div className="flex gap-1">
+                    <dt className="font-semibold">Usually</dt>
+                    <dd>{quote.turnaroundHours}h</dd>
+                  </div>
+                ) : null}
+                {quote.warrantyMonths > 0 ? (
+                  <div className="flex gap-1">
+                    <dt className="font-semibold">Warranty</dt>
+                    <dd>up to {quote.warrantyMonths} months</dd>
+                  </div>
+                ) : null}
+              </dl>
+              <p className="mt-2 border-t border-brand-200/70 pt-2 text-[11px] leading-4 text-slate-600">
+                Confirmed only after a technician sees the device. Nothing is charged until you approve.
+              </p>
+            </div>
+          ) : null}
+
+          {/* A slot the agent put forward. The visitor completes it on /book —
+              the agent deliberately cannot commit the workshop's bench. */}
+          {proposal ? (
+            <div className="reveal rounded-2xl border border-emerald-200 bg-white p-3.5 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-emerald-700">Suggested slot</p>
+              <p className="mt-1.5 text-sm font-bold text-slate-900">{proposal.slotLabel}</p>
+              <p className="mt-0.5 text-[11px] text-slate-600">
+                {proposal.mode === 'walk_in'
+                  ? 'At the workshop'
+                  : proposal.mode === 'pickup_drop'
+                    ? 'We collect and return the device'
+                    : 'Technician visits you'}
+                {proposal.serviceName ? ` · ${proposal.serviceName}` : ''}
+              </p>
+              <Link
+                href={{
+                  pathname: '/book',
+                  query: {
+                    slot: proposal.slotKey,
+                    mode: proposal.mode,
+                    ...(proposal.serviceSlug ? { service: proposal.serviceSlug } : {}),
+                  },
+                }}
+                className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-950 px-4 py-3 text-xs font-extrabold text-white transition hover:bg-slate-800"
+              >
+                Confirm this slot
+                <IconArrowRight className="h-3.5 w-3.5" />
+              </Link>
+              <p className="mt-2 text-[11px] leading-4 text-slate-500">
+                This sends a request. The workshop confirms it before it is final.
+              </p>
             </div>
           ) : null}
 

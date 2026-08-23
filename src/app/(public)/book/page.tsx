@@ -1,7 +1,8 @@
 import type { Metadata } from 'next'
 import { getAvailabilityByMode, getServiceAreas } from '@/lib/actions/bookings'
-import { generateBookingDays } from '@/lib/booking/slots'
+import { generateBookingDays, resolveSlot } from '@/lib/booking/slots'
 import { SERVICES, SUPPORTED_BRANDS } from '@/lib/catalog/services'
+import type { ServiceMode } from '@/types'
 import { formatPriceBand } from '@/lib/catalog/format'
 import { BUSINESS, siteUrl, whatsappLink } from '@/lib/constants'
 import { Container, Section } from '@/components/ui/layout'
@@ -31,8 +32,39 @@ export const dynamic = 'force-dynamic'
 
 const CRUMBS = [{ label: 'Home', href: '/' }, { label: 'Book a repair' }]
 
-export default async function BookPage() {
+type SearchParams = Promise<Record<string, string | string[] | undefined>>
+
+function readParam(params: Record<string, string | string[] | undefined>, key: string): string | null {
+  const value = params[key]
+  if (typeof value === 'string') return value
+  if (Array.isArray(value)) return value[0] ?? null
+  return null
+}
+
+export default async function BookPage({ searchParams }: { searchParams: SearchParams }) {
+  const params = await searchParams
   const days = generateBookingDays()
+
+  /*
+   * The visitor agent links here with a slot it proposed. Everything in the URL
+   * is re-validated: `resolveSlot` is the same trust boundary the form uses, so a
+   * hand-edited link cannot preselect a Sunday, a closed hour, or a date past the
+   * booking horizon. An invalid value is dropped rather than rejected — the
+   * visitor gets the normal picker instead of an error page.
+   */
+  const requestedSlot = readParam(params, 'slot')
+  const prefillSlot = requestedSlot && resolveSlot(requestedSlot) ? requestedSlot : null
+
+  const requestedMode = readParam(params, 'mode')
+  const prefillMode: ServiceMode | null =
+    requestedMode === 'walk_in' || requestedMode === 'pickup_drop' || requestedMode === 'on_site'
+      ? requestedMode
+      : null
+
+  const requestedService = readParam(params, 'service')
+  const prefillService = SERVICES.some((service) => service.slug === requestedService)
+    ? (requestedService as string)
+    : null
 
   // Trim the catalog to what the client actually renders, so the full service
   // descriptions and FAQs never reach the browser bundle.
@@ -102,6 +134,9 @@ export default async function BookPage() {
                 days={days}
                 areas={areas}
                 availability={availability}
+                prefillSlotKey={prefillSlot}
+                prefillMode={prefillMode}
+                prefillServiceSlug={prefillService}
                 whatsappHref={whatsappLink(`Hi ${BUSINESS.name}, I have just requested a booking.`)}
                 phoneDisplay={BUSINESS.phoneDisplay}
                 phoneHref={`tel:${BUSINESS.phone}`}

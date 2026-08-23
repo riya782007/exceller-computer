@@ -24,6 +24,7 @@ Open **Supabase Dashboard → SQL Editor → New query**. Copy and run these fil
 12. `supabase/migrations/20240101000011_owner_access_code_support.sql`
 13. `supabase/migrations/20240101000012_bookable_intake.sql`
 14. `supabase/migrations/20240101000013_leads_baseline.sql`
+15. `supabase/migrations/20240101000014_agent_conversations.sql`
 
 Do **not** start at 00008. Do **not** run `SETUP_PART_A.sql` or `SETUP_PART_B.sql` during this baseline setup. Those are a later expanded CRM/RBAC architecture and require a separately reviewed migration plan.
 
@@ -46,7 +47,7 @@ The result must show `role = admin` and `is_active = true`.
 
 ## Verify the installation
 
-Run this after all 14 migrations:
+Run this after all 15 migrations:
 
 ```sql
 SELECT
@@ -63,7 +64,9 @@ SELECT
   to_regclass('public.public_agent_rate_limits') AS public_agent_rate_limits,
   to_regclass('public.bookings') AS bookings,
   to_regclass('public.service_pincodes') AS service_pincodes,
-  to_regclass('public.leads') AS leads;
+  to_regclass('public.leads') AS leads,
+  to_regclass('public.agent_conversations') AS agent_conversations,
+  to_regclass('public.agent_messages') AS agent_messages;
 ```
 
 Every column must return the matching table name, not `NULL`.
@@ -83,7 +86,9 @@ SELECT
   has_function_privilege('anon', 'public.create_booking(jsonb)', 'EXECUTE')                          AS anon_create,
   has_function_privilege('anon', 'public.convert_booking_to_job(uuid)', 'EXECUTE')                   AS anon_convert,
   has_function_privilege('anon', 'public.reschedule_booking(uuid,timestamptz,timestamptz)', 'EXECUTE') AS anon_reschedule,
-  has_function_privilege('anon', 'public.anonymise_stale_bookings(integer)', 'EXECUTE')              AS anon_purge;
+  has_function_privilege('anon', 'public.anonymise_stale_bookings(integer)', 'EXECUTE')              AS anon_purge,
+  has_function_privilege('anon', 'public.start_agent_conversation(text)', 'EXECUTE')                 AS anon_start_chat,
+  has_function_privilege('anon', 'public.verify_agent_conversation(uuid,text)', 'EXECUTE')           AS anon_verify_chat;
 ```
 
 **Every column must return `false`.** If any returns `true`, re-run the
@@ -104,6 +109,21 @@ SELECT cron.schedule(
   'anonymise-stale-bookings',
   '30 20 * * *',                                    -- 02:00 IST
   $$SELECT public.anonymise_stale_bookings(180)$$
+);
+```
+
+Website agent conversations hold the same kind of data — a name, a mobile
+number and a description of the device — for anyone who chatted and agreed to be
+contacted. `anonymise_stale_agent_conversations()` strips the personal fields and
+deletes the transcript for conversations that never became a booking or a lead,
+while leaving converted ones alone (those belong to records with their own
+retention). Schedule it the same way:
+
+```sql
+SELECT cron.schedule(
+  'anonymise-stale-agent-conversations',
+  '45 20 * * *',                                    -- 02:15 IST
+  $$SELECT public.anonymise_stale_agent_conversations(90)$$
 );
 ```
 

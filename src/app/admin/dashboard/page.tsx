@@ -156,6 +156,8 @@ export default async function DashboardPage() {
     lostCount,
     unconfirmedBookings,
     todayBookingRows,
+    agentCallbacks,
+    agentEscalations,
   ] = await Promise.all([
       supabase.from('repair_jobs').select('id', { count: 'exact', head: true }).not('status', 'in', '(delivered,cancelled)'),
       supabase.from('repair_jobs').select('id', { count: 'exact', head: true }).eq('status', 'ready'),
@@ -199,6 +201,22 @@ export default async function DashboardPage() {
             .order('slot_start', { ascending: true })
             .limit(8)
         : Promise.resolve({ data: null, error: null }),
+      // Visitors who described a fault to the agent and left a number. The
+      // warmest list in the business: they arrived with a problem, explained it,
+      // and asked to be contacted.
+      isOwner
+        ? supabase
+            .from('agent_conversations')
+            .select('id', { count: 'exact', head: true })
+            .not('contact_phone', 'is', null)
+            .not('status', 'in', '(booked,abandoned)')
+        : Promise.resolve({ count: null, error: null }),
+      isOwner
+        ? supabase
+            .from('agent_conversations')
+            .select('id', { count: 'exact', head: true })
+            .eq('status', 'escalated')
+        : Promise.resolve({ count: null, error: null }),
     ])
 
   const [pendingMoney, todayMoney] = await Promise.all([
@@ -215,6 +233,11 @@ export default async function DashboardPage() {
   const bookingsUnavailable = isOwner && Boolean(unconfirmedBookings.error || todayBookingRows.error)
 
   const toConfirm = unconfirmedBookings.count ?? 0
+  // Missing table means the agent migration has not been run — report that
+  // rather than a zero that reads as "the agent is generating nothing".
+  const agentUnavailable = isOwner && Boolean(agentCallbacks.error || agentEscalations.error)
+  const agentCallbackCount = agentCallbacks.count ?? 0
+  const agentEscalationCount = agentEscalations.count ?? 0
   const todaySchedule = (todayBookingRows.data ?? []).map((row) => ({
     id: row.id,
     reference: row.reference,
@@ -616,10 +639,17 @@ export default async function DashboardPage() {
               <AutomationRow
                 icon={IconGlobe}
                 title="Website assistant"
-                value="Answering 24/7"
-                detail="Explains services and price ranges in English, Hindi and Hinglish, then hands over to you."
-                href="/admin/agent/studio"
+                value={
+                  agentUnavailable
+                    ? 'Status unavailable'
+                    : agentCallbackCount > 0
+                      ? `${agentCallbackCount} ready to call`
+                      : 'Diagnosing 24/7'
+                }
+                detail="Works out the fault across a few questions in English, Hindi or Hinglish, quotes the real band, then offers a slot."
+                href="/admin/agent/conversations"
                 enabled={isOwner}
+                alert={agentUnavailable || agentCallbackCount > 0}
               />
               <AutomationRow
                 icon={IconCalendar}
@@ -666,6 +696,26 @@ export default async function DashboardPage() {
           <Panel className="animate-rise">
             <PanelHeader icon={IconClock} title="Needs attention" hint="Small gaps that quietly cost you revenue." />
             <PanelBody className="space-y-2.5">
+              {isOwner ? (
+                <AttentionRow
+                  label="Website chats waiting for a call"
+                  count={agentCallbackCount}
+                  unavailable={agentUnavailable}
+                  copy="They told the agent what is wrong and left a number. Read the chat, then call."
+                  href="/admin/agent/conversations"
+                  good="Every website enquiry has been followed up."
+                />
+              ) : null}
+              {isOwner && agentEscalationCount > 0 ? (
+                <AttentionRow
+                  label="Chats the agent handed to you"
+                  count={agentEscalationCount}
+                  unavailable={agentUnavailable}
+                  copy="The agent judged these needed a person rather than guessing."
+                  href="/admin/agent/conversations"
+                  good="The agent handled everything on its own."
+                />
+              ) : null}
               {isOwner ? (
                 <AttentionRow
                   label="Bookings not yet confirmed"
