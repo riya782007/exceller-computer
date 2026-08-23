@@ -41,7 +41,14 @@ function failure(reason: NonNullable<WhatsAppSendOutcome['reason']>, detail: str
  * (`chat_sessions`). This normalises both, and refuses anything that is neither.
  */
 export function toWhatsAppRecipient(raw: string): string | null {
-  const digits = raw.replace(/\D/g, '')
+  let digits = raw.replace(/\D/g, '')
+
+  // Domestic Indian form: people write their own number as 098765 43210. Left
+  // alone, the leading zero pushes it to eleven digits and it falls through to
+  // the international branch, producing "09876543210" — a number Meta cannot
+  // deliver to, and a confirmation nobody receives.
+  if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1)
+
   if (digits.length === 10 && /^[6-9]/.test(digits)) return `91${digits}`
   if (digits.length === 12 && digits.startsWith('91')) return digits
   // Longer international numbers are passed through; Meta is the final judge.
