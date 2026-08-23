@@ -54,7 +54,7 @@ function emptyToNull(value: string | undefined): string | null {
 
 export async function captureLead(
   input: LeadInput
-): Promise<ActionResult<{ captured: boolean }>> {
+): Promise<ActionResult<{ captured: boolean; leadId: string | null }>> {
   const parsed = leadSchema.safeParse(input)
 
   if (!parsed.success) {
@@ -68,7 +68,9 @@ export async function captureLead(
   try {
     const admin = createAdminClient()
 
-    const { error } = await admin.from('leads').insert({
+    // `.select('id')` so the agent can link the conversation it came from to the
+    // lead row, which is what lets the owner read the chat behind an enquiry.
+    const { data: inserted, error } = await admin.from('leads').insert({
       phone: normalisePhone(data.phone),
       full_name: emptyToNull(data.full_name),
       device_type: emptyToNull(data.device_type),
@@ -81,6 +83,8 @@ export async function captureLead(
       channel: 'whatsapp',
       status: 'new',
     })
+      .select('id')
+      .maybeSingle()
 
     if (error) {
       // A missing table used to be the expected case, because `leads` was only
@@ -93,14 +97,14 @@ export async function captureLead(
           ? '[captureLead] LEAD LOST — `leads` table does not exist. Run migration 20240101000013_leads_baseline.sql.'
           : `[captureLead] LEAD LOST — insert failed: ${error.message} (code ${error.code ?? 'unknown'})`
       )
-      return { success: true, data: { captured: false } }
+      return { success: true, data: { captured: false, leadId: null } }
     }
 
-    return { success: true, data: { captured: true } }
+    return { success: true, data: { captured: true, leadId: inserted?.id ?? null } }
   } catch (error) {
     const message =
       error instanceof Error ? error.message : 'Unknown lead capture error'
     console.error(`[captureLead] LEAD LOST — unexpected error: ${message}`)
-    return { success: true, data: { captured: false } }
+    return { success: true, data: { captured: false, leadId: null } }
   }
 }

@@ -100,9 +100,31 @@ export default function PrivacyPage() {
           <section>
             <h2 className={sectionHeading}>Chat messages</h2>
             <p className="mt-2">
-              When you send a message, its text and the recent visitor messages in that browser session are sent to
-              {' '}{BUSINESS.name}&apos;s server and then to OpenAI to generate a service response. Do not enter passwords,
-              device passcodes, OTPs, card or bank details, government IDs, or private documents.
+              When you send a message, its text and the recent messages you sent in that browser session are sent to
+              {' '}{BUSINESS.name}&apos;s server and then to OpenAI to generate a service response. We ask OpenAI not to
+              retain the conversation. Do not enter passwords, device passcodes, OTPs, card or bank details, government
+              IDs, or private documents.
+            </p>
+            <p className="mt-3">
+              The assistant works out what is wrong with your device across several questions, so the conversation is
+              kept: the messages themselves, plus what it concluded — the device, the fault, the urgency, and the price
+              range it showed you. The workshop reads this so that if you call, you do not have to explain everything
+              again.
+            </p>
+          </section>
+
+          <section>
+            <h2 className={sectionHeading}>Giving the assistant your number</h2>
+            <p className="mt-2">
+              The assistant will only save your name and mobile number if it asks whether the workshop may contact you
+              about the repair and you say yes. Declining does not limit anything else it can help you with — you can get
+              a diagnosis and a price range without leaving any contact details at all, and you can book a slot yourself
+              from the booking page instead.
+            </p>
+            <p className="mt-3">
+              If you do agree, the details become an enquiry the workshop follows up, handled exactly as described above.
+              A conversation that never becomes a booking or an enquiry is stripped of your name and number and its
+              transcript deleted after about three months.
             </p>
           </section>
 
@@ -116,11 +138,17 @@ export default function PrivacyPage() {
           </section>
 
           <section>
-            <h2 className={sectionHeading}>What the assistant can access</h2>
+            <h2 className={sectionHeading}>What the assistant can access and do</h2>
             <p className="mt-2">
-              The public assistant receives reviewed service information, indicative price ranges, business contact
-              details, and owner-approved public offers. It cannot access customer accounts, repair jobs, invoices,
-              WhatsApp conversations, private photos, or payment records.
+              The assistant receives reviewed service information, indicative price ranges, business contact details, and
+              owner-approved public offers. It cannot access customer accounts, repair jobs, invoices, WhatsApp
+              conversations, private photos, or payment records.
+            </p>
+            <p className="mt-3">
+              It can look up genuine prices from our service list, check which appointment windows are actually free, and
+              suggest one to you. It cannot book anything itself — a suggested slot appears as a card that you complete,
+              so no appointment is ever made in your name without you doing it. It cannot take payment or create a repair
+              job either.
             </p>
           </section>
 

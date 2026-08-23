@@ -34,6 +34,16 @@ export type BookingStatus = 'requested' | 'confirmed' | 'converted' | 'cancelled
 
 export type ServiceMode = 'walk_in' | 'pickup_drop' | 'on_site'
 
+export type AgentConversationStatus =
+  | 'triaging'
+  | 'qualified'
+  | 'proposed'
+  | 'booked'
+  | 'escalated'
+  | 'abandoned'
+
+export type AgentUrgency = 'routine' | 'soon' | 'urgent' | 'hazard'
+
 export interface Database {
   public: {
     Tables: {
@@ -602,6 +612,108 @@ export interface Database {
         }
         Relationships: []
       }
+      agent_conversations: {
+        Row: {
+          id: string
+          // Only the hash is stored; the plaintext token is returned once, at
+          // creation, and never again.
+          client_token_hash: string
+          language: string
+          status: AgentConversationStatus
+          device_type: string | null
+          device_brand: string | null
+          device_model: string | null
+          symptom_summary: string | null
+          urgency: AgentUrgency | null
+          matched_service_slug: string | null
+          quoted_min: number | null
+          quoted_max: number | null
+          preferred_mode: ServiceMode | null
+          pincode: string | null
+          contact_name: string | null
+          contact_phone: string | null
+          consent_contact: boolean
+          escalation_reason: string | null
+          lead_id: string | null
+          booking_id: string | null
+          turn_count: number
+          last_activity_at: string
+          created_at: string
+          updated_at: string
+        }
+        // Rows are created by start_agent_conversation() so the token is
+        // generated server-side. Listed for completeness.
+        Insert: {
+          id?: string
+          client_token_hash: string
+          language?: string
+          status?: AgentConversationStatus
+        }
+        Update: {
+          status?: AgentConversationStatus
+          device_type?: string | null
+          device_brand?: string | null
+          device_model?: string | null
+          symptom_summary?: string | null
+          urgency?: AgentUrgency | null
+          matched_service_slug?: string | null
+          quoted_min?: number | null
+          quoted_max?: number | null
+          preferred_mode?: ServiceMode | null
+          pincode?: string | null
+          contact_name?: string | null
+          contact_phone?: string | null
+          consent_contact?: boolean
+          escalation_reason?: string | null
+          lead_id?: string | null
+          booking_id?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'agent_conversations_lead_id_fkey'
+            columns: ['lead_id']
+            isOneToOne: false
+            referencedRelation: 'leads'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'agent_conversations_booking_id_fkey'
+            columns: ['booking_id']
+            isOneToOne: false
+            referencedRelation: 'bookings'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      agent_messages: {
+        Row: {
+          id: string
+          conversation_id: string
+          role: string
+          content: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          conversation_id: string
+          role: string
+          content: string
+          created_at?: string
+        }
+        Update: {
+          content?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'agent_messages_conversation_id_fkey'
+            columns: ['conversation_id']
+            isOneToOne: false
+            referencedRelation: 'agent_conversations'
+            referencedColumns: ['id']
+          }
+        ]
+      }
       public_agent_offers: {
         Row: {
           id: string
@@ -884,6 +996,22 @@ export interface Database {
         Args: { p_raw: string }
         Returns: string
       }
+      // Issues a conversation and returns its one-time token:
+      // { ok, id, token }. The token is not recoverable afterwards.
+      start_agent_conversation: {
+        Args: { p_language?: string }
+        Returns: Json
+      }
+      // Returns the conversation id when the token matches, else null.
+      verify_agent_conversation: {
+        Args: { p_id: string; p_token: string }
+        Returns: string | null
+      }
+      // DPDP sweep for unconverted agent conversations. Returns rows anonymised.
+      anonymise_stale_agent_conversations: {
+        Args: { p_days?: number }
+        Returns: number
+      }
     }
     Enums: {
       user_role: UserRole
@@ -896,6 +1024,8 @@ export interface Database {
       msg_channel: MsgChannel
       booking_status: BookingStatus
       service_mode: ServiceMode
+      agent_conversation_status: AgentConversationStatus
+      agent_urgency: AgentUrgency
     }
     CompositeTypes: {
       [_ in never]: never

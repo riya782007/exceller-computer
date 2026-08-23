@@ -36,6 +36,13 @@ interface BookingFlowProps {
   whatsappHref: string
   phoneDisplay: string
   phoneHref: string
+  /**
+   * Arriving from the visitor agent's suggested-slot card. Already re-validated
+   * on the server, so these can be trusted as starting values.
+   */
+  prefillSlotKey?: string | null
+  prefillMode?: ServiceMode | null
+  prefillServiceSlug?: string | null
 }
 
 type Step = 'problem' | 'mode' | 'slot' | 'details' | 'done'
@@ -100,22 +107,47 @@ export function BookingFlow({
   whatsappHref,
   phoneDisplay,
   phoneHref,
+  prefillSlotKey = null,
+  prefillMode = null,
+  prefillServiceSlug = null,
 }: BookingFlowProps) {
-  const [step, setStep] = useState<Step>('problem')
+  /*
+   * A visitor arriving from the agent has already discussed the fault and picked
+   * a time, so replaying the problem and mode steps would be asking them to do
+   * the conversation again. Walk-ins go straight to contact details; doorstep
+   * modes still need an address, so they land on the mode step with the option
+   * already chosen.
+   */
+  const [step, setStep] = useState<Step>(() => {
+    if (!prefillSlotKey || !prefillMode) return 'problem'
+    return prefillMode === 'walk_in' ? 'details' : 'mode'
+  })
 
-  const [serviceSlug, setServiceSlug] = useState('')
+  const [serviceSlug, setServiceSlug] = useState(prefillServiceSlug ?? '')
   const [deviceType, setDeviceType] = useState<DeviceType>('laptop')
   const [deviceBrand, setDeviceBrand] = useState('')
   const [deviceModel, setDeviceModel] = useState('')
   const [issueSummary, setIssueSummary] = useState('')
 
-  const [mode, setMode] = useState<ServiceMode>('walk_in')
+  const [mode, setMode] = useState<ServiceMode>(prefillMode ?? 'walk_in')
   const [pincode, setPincode] = useState('')
   const [addressLine, setAddressLine] = useState('')
   const [locality, setLocality] = useState('')
 
-  const [dayIndex, setDayIndex] = useState(0)
-  const [slotKey, setSlotKey] = useState('')
+  /*
+   * Start on the day the prefilled slot actually falls on. Leaving this at 0
+   * meant a visitor who stepped back to the calendar saw today, with their
+   * chosen window nowhere on screen — it looked like the selection was lost.
+   */
+  const [dayIndex, setDayIndex] = useState(() => {
+    if (!prefillSlotKey) return 0
+    const date = prefillSlotKey.slice(0, 10)
+    const index = days
+      .filter((day) => !day.isClosed && day.slots.length > 0)
+      .findIndex((day) => day.date === date)
+    return index >= 0 ? index : 0
+  })
+  const [slotKey, setSlotKey] = useState(prefillSlotKey ?? '')
 
   const [fullName, setFullName] = useState('')
   const [phone, setPhone] = useState('')

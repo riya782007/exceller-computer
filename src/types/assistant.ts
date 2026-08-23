@@ -23,3 +23,40 @@ export interface PublicAgentOffer {
 export interface VisitorRecommendation extends PublicAgentOffer {
   serviceHref: string | null
 }
+
+/**
+ * Duplicated from the `service_mode` database enum rather than imported, to keep
+ * this module free of any import that could drag server code into the browser
+ * bundle. Three values that have not changed since the booking migration.
+ */
+export type ServiceModeValue = 'walk_in' | 'pickup_drop' | 'on_site'
+
+/** A real catalog price band the agent showed. Never model-generated. */
+export interface AgentQuote {
+  serviceSlug: string
+  serviceName: string
+  priceMin: number
+  priceMax: number
+  turnaroundHours: number
+  warrantyMonths: number
+}
+
+/**
+ * A slot the agent put forward. Deliberately *not* a booking: the visitor
+ * confirms it themselves, so the agent can never commit the bench on the
+ * strength of untrusted conversation text.
+ */
+export interface AgentBookingProposal {
+  slotKey: string
+  slotLabel: string
+  mode: ServiceModeValue
+  serviceSlug: string | null
+  serviceName: string | null
+}
+
+/** Everything the chat widget may render beyond the reply text. */
+export interface AgentTurnExtras {
+  quote: AgentQuote | null
+  proposal: AgentBookingProposal | null
+  escalated: boolean
+}
