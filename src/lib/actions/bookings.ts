@@ -5,7 +5,15 @@ import { headers } from 'next/headers'
 import { z } from 'zod'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { resolveSlot } from '@/lib/booking/slots'
+import { alertOwner } from '@/lib/whatsapp/notify'
 import type { ActionResult, Json, ServiceMode } from '@/types'
+
+/** Plain-language service options, for the owner's alert message. */
+const MODE_LABEL: Record<ServiceMode, string> = {
+  walk_in: 'Walk-in',
+  pickup_drop: 'Pickup & drop',
+  on_site: 'On-site visit',
+}
 
 /**
  * Public booking intake.
@@ -195,6 +203,25 @@ export async function createBooking(input: BookingInput): Promise<ActionResult<B
     if (!payload.ok || !payload.reference) {
       const code = payload.error ?? ''
       return { success: false, error: RPC_ERRORS[code] ?? 'That slot is no longer available. Please choose another.' }
+    }
+
+    /*
+     * Tell the owner, unless this was a duplicate — a customer double-tapping
+     * should not buzz the owner's phone twice for one booking.
+     *
+     * Awaited rather than fired and forgotten: a promise left running after the
+     * response can be killed when the serverless function freezes, which is
+     * exactly the "notification sometimes never arrives" bug that makes a feature
+     * like this untrustworthy. `alertOwner` fails fast and never throws.
+     */
+    if (payload.duplicate !== true) {
+      await alertOwner({
+        headline: `New booking request — ${slot.label}`,
+        detail:
+          `${data.fullName} (${phone}) · ${MODE_LABEL[data.mode]} · ` +
+          `${data.deviceBrand || ''} ${data.deviceType}`.replace(/\s+/g, ' ').trim() +
+          ` · ref ${payload.reference}. Confirm it in the console.`,
+      })
     }
 
     return {

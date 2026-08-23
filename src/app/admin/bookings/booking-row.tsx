@@ -177,9 +177,15 @@ export function BookingRow({
               onClick={() =>
                 run(
                   () => confirmBooking(booking.id),
-                  () => {
+                  (data) => {
                     setStatus('confirmed')
-                    setNotice('Confirmed. Tell the customer on WhatsApp.')
+                    // Say plainly whether the customer was actually told, so
+                    // nobody assumes a message went out that did not.
+                    setNotice(
+                      data.notified
+                        ? 'Confirmed, and the customer has been messaged on WhatsApp.'
+                        : `Confirmed. ${data.notifyDetail ?? 'WhatsApp is not connected'} — message them yourself using the button.`
+                    )
                   }
                 )
               }

@@ -127,6 +127,101 @@ SELECT cron.schedule(
 );
 ```
 
+## Connect WhatsApp (Meta Cloud API)
+
+This is the one part nobody can do for you from inside the codebase — it needs
+your Meta Business account. Budget an hour, plus waiting time for template
+approval.
+
+### The rule that explains the whole setup
+
+WhatsApp only lets a business send a **free-form** message within **24 hours** of
+the customer messaging first. Anything else needs a **template Meta approved in
+advance**.
+
+That includes a booking confirmation for someone who booked on the website, and
+it includes an alert to your own phone. So the templates below are not optional
+polish — without them, notifications only reach people who happen to have
+WhatsApp'd you in the last day.
+
+### 1. Create the app
+
+1. Go to <https://developers.facebook.com/apps> → **Create app** → **Business**.
+2. In the app dashboard, find **WhatsApp** and click **Set up**.
+3. Link it to your Meta Business account when prompted.
+
+### 2. Collect three values
+
+On **WhatsApp → API Setup**:
+
+| Vercel variable | Where |
+|---|---|
+| `WHATSAPP_PHONE_NUMBER_ID` | The **Phone number ID** under the test or live number. This is an id, not a phone number. |
+| `WHATSAPP_WABA_ID` | **WhatsApp Business Account ID** on the same page. Only needed for templates. |
+| `META_APP_SECRET` | **App Settings → Basic → App Secret** (click Show). |
+
+### 3. Get a token that does not expire
+
+The token shown on the API Setup page **expires in 24 hours**. Using it means
+WhatsApp silently stops working tomorrow. Create a permanent one instead:
+
+1. <https://business.facebook.com/settings> → **Users → System Users**.
+2. **Add** a system user, give it the **Admin** role.
+3. **Add Assets** → your app → enable **Manage app**.
+4. **Generate new token** → select your app → tick **`whatsapp_business_messaging`**
+   and **`whatsapp_business_management`** → set expiry to **Never**.
+5. Copy it into `WHATSAPP_ACCESS_TOKEN`. It is shown once.
+
+### 4. Add your own phone number
+
+Under **WhatsApp → API Setup → Add phone number**. The number must not already be
+on a personal WhatsApp or WhatsApp Business app — if it is, delete that account
+first. Meta verifies it by SMS or call, and asks you to set a **two-step PIN**;
+write the PIN down, it is needed if the number is ever re-registered.
+
+### 5. Point Meta at this deployment
+
+1. Invent a long random string and set it as `WHATSAPP_VERIFY_TOKEN` in Vercel.
+2. **Redeploy** so the variable is live. The handshake fails otherwise.
+3. In the app dashboard: **WhatsApp → Configuration → Edit** and enter:
+   - **Callback URL:** `https://YOUR-DOMAIN/api/webhooks/whatsapp`
+   - **Verify token:** exactly the value you just set
+4. Click **Verify and save**. Meta calls the URL once and expects the challenge
+   echoed back; if it fails, the variable is missing or the deploy has not
+   finished.
+5. Click **Manage** next to Webhook fields and subscribe to **`messages`**.
+
+Send a WhatsApp to your business number. It should appear at
+`/admin/whatsapp` within a few seconds.
+
+### 6. Register the templates
+
+**Meta → WhatsApp Manager → Message templates → Create template**, category
+**Utility** (Utility is approved faster and priced lower than Marketing).
+
+Create these four, then put each template's **name** into the matching Vercel
+variable:
+
+| Variable | Suggested body |
+|---|---|
+| `WHATSAPP_TEMPLATE_BOOKING_CONFIRMED` | `Hello {{1}}, your repair slot at Exeller Computer is confirmed for {{2}}. Reference {{3}}. Nothing is charged until you approve the quote.` |
+| `WHATSAPP_TEMPLATE_BOOKING_RESCHEDULED` | `Hello {{1}}, your repair slot has been moved to {{2}}. Reference {{3}}. Reply if that does not suit you.` |
+| `WHATSAPP_TEMPLATE_BOOKING_CANCELLED` | `Hello {{1}}, your {{2}} slot has been cancelled. Reason: {{3}}. Reply and we will find another time.` |
+| `WHATSAPP_TEMPLATE_OWNER_ALERT` | `{{1}} — {{2}}` |
+
+The `{{1}}`, `{{2}}`, `{{3}}` placeholders must appear in that order, because the
+code passes the values positionally. Approval usually takes minutes to a few
+hours.
+
+### 7. Alerts to your own phone
+
+Set `OWNER_ALERT_WHATSAPP` to **your personal mobile**, not the business number —
+a number cannot message itself, and the code refuses if you use the business one.
+Leave it blank to switch alerts off.
+
+Then check `/admin/settings`, which reports what is connected without printing any
+credential.
+
 ## Required Vercel variables
 
 The application needs these before using admin, lead capture, media or WhatsApp flows:

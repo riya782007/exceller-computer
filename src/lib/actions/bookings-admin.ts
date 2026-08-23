@@ -4,7 +4,8 @@ import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { requireRole } from '@/lib/auth/require-role'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { resolveSlot } from '@/lib/booking/slots'
+import { formatSlotRange, resolveSlot } from '@/lib/booking/slots'
+import { notifyBookingCancelled, notifyBookingConfirmed, notifyBookingRescheduled } from '@/lib/whatsapp/notify'
 import type { ActionResult, BookingStatus } from '@/types'
 
 /**
@@ -61,8 +62,46 @@ async function transition(
   }
 }
 
-export async function confirmBooking(bookingId: string): Promise<ActionResult<undefined>> {
-  return transition(bookingId, 'confirmed')
+/**
+ * Confirms the slot and tells the customer on WhatsApp.
+ *
+ * The message is sent after the status change, and its failure is not allowed to
+ * fail the confirmation: the booking genuinely is confirmed either way, and the
+ * owner still has the WhatsApp button on the row. Reported separately so staff
+ * know whether they need to send it by hand.
+ */
+export async function confirmBooking(
+  bookingId: string
+): Promise<ActionResult<{ notified: boolean; notifyDetail: string | null }>> {
+  const changed = await transition(bookingId, 'confirmed')
+  if (!changed.success) return changed
+
+  let notified = false
+  let notifyDetail: string | null = null
+
+  try {
+    const { data } = await createAdminClient()
+      .from('bookings')
+      .select('reference, full_name, phone, slot_start, slot_end')
+      .eq('id', bookingId)
+      .maybeSingle()
+
+    if (data) {
+      const outcome = await notifyBookingConfirmed({
+        phone: data.phone,
+        customerName: data.full_name,
+        reference: data.reference,
+        slotLabel: formatSlotRange(data.slot_start, data.slot_end),
+      })
+      notified = outcome.sent
+      notifyDetail = outcome.sent ? null : outcome.detail
+    }
+  } catch (caught) {
+    notifyDetail = caught instanceof Error ? caught.message : 'WhatsApp notification failed.'
+    console.error('[confirmBooking] notification failed:', notifyDetail)
+  }
+
+  return { success: true, data: { notified, notifyDetail } }
 }
 
 export async function cancelBooking(input: {
@@ -72,7 +111,39 @@ export async function cancelBooking(input: {
   const reason = input.reason.trim()
   if (reason.length < 3) return { success: false, error: 'Give a short reason so the customer can be told why.' }
   if (reason.length > 300) return { success: false, error: 'Keep the reason under 300 characters.' }
-  return transition(input.bookingId, 'cancelled', reason)
+
+  // Read the booking before cancelling: the reason is stored on the row, but the
+  // customer's name and slot are needed for the message and reading them after
+  // the transition is one more round trip for no benefit.
+  let notice: { phone: string; customerName: string; reference: string; slotLabel: string } | null = null
+  try {
+    const { data } = await createAdminClient()
+      .from('bookings')
+      .select('reference, full_name, phone, slot_start, slot_end')
+      .eq('id', input.bookingId)
+      .maybeSingle()
+    if (data) {
+      notice = {
+        phone: data.phone,
+        customerName: data.full_name,
+        reference: data.reference,
+        slotLabel: formatSlotRange(data.slot_start, data.slot_end),
+      }
+    }
+  } catch {
+    // Cancelling matters more than telling them about it.
+  }
+
+  const changed = await transition(input.bookingId, 'cancelled', reason)
+  if (!changed.success) return changed
+
+  if (notice) {
+    // Telling someone their slot is gone is the message that matters most, but a
+    // WhatsApp failure must not leave the booking in limbo.
+    await notifyBookingCancelled({ ...notice, reason }).catch(() => undefined)
+  }
+
+  return { success: true, data: undefined }
 }
 
 export async function markBookingNoShow(bookingId: string): Promise<ActionResult<undefined>> {
@@ -120,6 +191,30 @@ export async function rescheduleBooking(input: {
     if (!result.ok) {
       const code = typeof result.error === 'string' ? result.error : ''
       return { success: false, error: RESCHEDULE_ERRORS[code] ?? 'Could not move the booking.' }
+    }
+
+    // A moved slot the customer does not know about is worse than no move at
+    // all — they turn up at the old time. Best effort, never fatal.
+    try {
+      const { data: moved } = await createAdminClient()
+        .from('bookings')
+        .select('reference, full_name, phone, slot_start, slot_end')
+        .eq('id', parsed.data)
+        .maybeSingle()
+
+      if (moved) {
+        await notifyBookingRescheduled({
+          phone: moved.phone,
+          customerName: moved.full_name,
+          reference: moved.reference,
+          slotLabel: formatSlotRange(moved.slot_start, moved.slot_end),
+        })
+      }
+    } catch (caught) {
+      console.error(
+        '[rescheduleBooking] notification failed:',
+        caught instanceof Error ? caught.message : 'unknown'
+      )
     }
 
     revalidate()
