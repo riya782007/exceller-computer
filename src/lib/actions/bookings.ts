@@ -5,7 +5,7 @@ import { headers } from 'next/headers'
 import { z } from 'zod'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { resolveSlot } from '@/lib/booking/slots'
-import { alertOwner } from '@/lib/whatsapp/notify'
+import { notifyOwner } from '@/lib/notify/owner'
 import type { ActionResult, Json, ServiceMode } from '@/types'
 
 /** Plain-language service options, for the owner's alert message. */
@@ -212,15 +212,16 @@ export async function createBooking(input: BookingInput): Promise<ActionResult<B
      * Awaited rather than fired and forgotten: a promise left running after the
      * response can be killed when the serverless function freezes, which is
      * exactly the "notification sometimes never arrives" bug that makes a feature
-     * like this untrustworthy. `alertOwner` fails fast and never throws.
+     * like this untrustworthy. `notifyOwner` fails fast and never throws.
      */
     if (payload.duplicate !== true) {
-      await alertOwner({
+      await notifyOwner({
         headline: `New booking request — ${slot.label}`,
         detail:
           `${data.fullName} (${phone}) · ${MODE_LABEL[data.mode]} · ` +
           `${data.deviceBrand || ''} ${data.deviceType}`.replace(/\s+/g, ' ').trim() +
-          ` · ref ${payload.reference}. Confirm it in the console.`,
+          ` · ref ${payload.reference}`,
+        path: '/admin/bookings',
       })
     }
 

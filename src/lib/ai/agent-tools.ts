@@ -5,7 +5,7 @@ import { getAvailabilityByMode } from '@/lib/actions/bookings'
 import { generateBookingDays, resolveSlot } from '@/lib/booking/slots'
 import { SERVICES, type DeviceType } from '@/lib/catalog/services'
 import { looksHazardous, matchServices } from '@/lib/catalog/match'
-import { alertOwner } from '@/lib/whatsapp/notify'
+import { notifyOwner } from '@/lib/notify/owner'
 import type { AgentTool, ToolExecutor, ToolInvocation } from './openai-responses'
 import type { AgentBookingProposal, AgentQuote, ServiceModeValue } from '@/types/assistant'
 
@@ -487,12 +487,13 @@ export function createAgentToolRunner(context: AgentToolContext): {
          * lead that sits unseen until the console is next opened is a lead the
          * shop down the road answers first.
          */
-        await alertOwner({
+        await notifyOwner({
           headline: 'Website chat wants a call back',
           detail:
             `${name ?? 'Name not given'} (${phone})` +
             `${service ? ` · ${service.name}` : ''}` +
             `${symptom ? ` · ${symptom.slice(0, 140)}` : ''}`,
+          path: '/admin/agent/conversations',
         })
 
         return { ok: true, note: 'Saved. Confirm to the visitor that the workshop will be in touch.' }
@@ -505,9 +506,10 @@ export function createAgentToolRunner(context: AgentToolContext): {
         await patchConversation({ status: 'escalated', escalation_reason: reason })
 
         // An escalation the owner does not see is just an abandoned customer.
-        await alertOwner({
+        await notifyOwner({
           headline: 'The website agent asked for you',
           detail: reason,
+          path: '/admin/agent/conversations',
         })
 
         return {
