@@ -116,6 +116,23 @@ const phoneSchema = z
   .transform((value) => value.replace(/\D/g, '').slice(-10))
   .refine((value) => /^[6-9][0-9]{9}$/.test(value), 'Enter a valid 10-digit Indian mobile number.')
 
+/**
+ * A number that may arrive as a string.
+ *
+ * `z.coerce.number()` types its *input* as `number`, which is wrong for a form: an
+ * `<input>` always hands over a string. This mirrors the union-and-transform pattern
+ * already used in `job-parts.ts` so the shape a form can actually produce is the shape
+ * the schema accepts.
+ */
+function numericField(min: number, max: number, minMessage: string, maxMessage: string) {
+  return z
+    .union([z.string(), z.number()])
+    .transform((value) => (typeof value === 'number' ? value : Number(String(value).trim())))
+    .refine((value) => Number.isFinite(value), 'Enter a number.')
+    .refine((value) => value >= min, minMessage)
+    .refine((value) => value <= max, maxMessage)
+}
+
 const unitSchema = z
   .object({
     fullName: z.string().trim().min(2, 'Enter a name.').max(100),
@@ -130,31 +147,42 @@ const unitSchema = z
       .optional()
       .or(z.literal('')),
 
-    serviceRadiusKm: z.coerce
-      .number()
-      .min(0.5, 'A radius of less than half a kilometre is not useful.')
-      .max(200, 'That radius is larger than Delhi.')
-      .default(8),
+    serviceRadiusKm: numericField(
+      0.5,
+      200,
+      'A radius of less than half a kilometre is not useful.',
+      'That radius is larger than Delhi.'
+    ),
 
     skills: z.array(z.string()).max(20).default([]),
     handlesOnSite: z.boolean().default(true),
     handlesPickup: z.boolean().default(true),
 
-    maxOpenJobs: z.coerce
-      .number()
-      .int()
-      .min(1, 'At least one job.')
-      .max(100, 'That is not a realistic workload.')
-      .default(5),
+    maxOpenJobs: numericField(1, 100, 'At least one job.', 'That is not a realistic workload.').refine(
+      (value) => Number.isInteger(value),
+      'Enter a whole number of jobs.'
+    ),
 
-    commissionPercent: z.coerce.number().min(0).max(100).nullable().optional(),
+    commissionPercent: z
+      .union([z.string(), z.number()])
+      .nullable()
+      .optional()
+      // An empty field means "no commission", not "zero commission" — a partner on 0%
+      // and a partner nobody has agreed terms with are different situations.
+      .transform((value) => {
+        if (value === null || value === undefined || value === '') return null
+        const parsed = typeof value === 'number' ? value : Number(String(value).trim())
+        return Number.isFinite(parsed) ? parsed : null
+      })
+      .refine((value) => value === null || (value >= 0 && value <= 100), 'Commission must be between 0 and 100 percent.'),
+
     isActive: z.boolean().default(true),
   })
   /*
    * Mirrors the database CHECK. Validating here as well means the owner gets a sentence
    * explaining the rule instead of a Postgres constraint name.
    */
-  .refine((data) => data.kind === 'partner' || data.commissionPercent === null || data.commissionPercent === undefined, {
+  .refine((data) => data.kind === 'partner' || data.commissionPercent === null, {
     message: 'Commission only applies to a partner shop. Clear it for an in-house technician.',
     path: ['commissionPercent'],
   })

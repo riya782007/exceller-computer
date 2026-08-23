@@ -93,9 +93,9 @@ export function UnitForm({ unitId, initial, openJobs = 0 }: UnitFormProps) {
       handlesOnSite: values.handlesOnSite,
       handlesPickup: values.handlesPickup,
       maxOpenJobs: values.maxOpenJobs,
-      // Cleared for in-house so the database CHECK is never the thing that explains
-      // the rule to the owner.
-      commissionPercent: isPartner && values.commissionPercent.trim() !== '' ? Number(values.commissionPercent) : null,
+      // Passed through as typed; the schema turns an empty field into null. Cleared
+      // for in-house so the database CHECK is never the thing that explains the rule.
+      commissionPercent: isPartner ? values.commissionPercent : null,
       isActive: values.isActive,
     }
 
