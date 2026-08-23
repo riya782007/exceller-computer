@@ -7,6 +7,7 @@ import type { Database } from '@/types/database'
 import { formatCurrency, formatDateTime } from '@/lib/utils'
 import { getStatusColor, getStatusLabel } from '@/lib/utils/job-status'
 import { JobWorkspace } from './job-workspace'
+import { PartsPanel, type FittedPart, type StockOption } from './parts-panel'
 
 type JobDetail = Pick<
   Database['public']['Tables']['repair_jobs']['Row'],
@@ -61,6 +62,53 @@ export default async function RepairJobPage({ params }: { params: Promise<{ id: 
   if (error || !data) notFound()
   const job: JobDetail = data
 
+  /*
+   * Parts and stock.
+   *
+   * Both tolerate failure: a missing `job_parts_allocated.cost_price` means
+   * migration 00017 has not been run, and the job card is still worth showing
+   * without its parts list rather than 500-ing on the whole page.
+   */
+  const [partsResult, stockResult] = await Promise.all([
+    reader.supabase
+      .from('job_parts_allocated')
+      .select('id, item_id, quantity, unit_price, cost_price, allocated_at, item:inventory_items!job_parts_allocated_item_id_fkey(name, sku)')
+      .eq('job_id', id)
+      .order('allocated_at', { ascending: true }),
+    // Only what can actually be fitted. Ordered by name because that is how a
+    // technician looks for a part, not by when it was added.
+    reader.supabase
+      .from('inventory_items')
+      .select('id, name, sku, quantity, selling_price')
+      .gt('quantity', 0)
+      .order('name')
+      .limit(300),
+  ])
+
+  const fitted: FittedPart[] = (partsResult.data ?? []).map((row) => {
+    const item = row.item as { name?: string; sku?: string } | null
+    return {
+      id: row.id,
+      itemId: row.item_id,
+      name: item?.name ?? 'Part',
+      sku: item?.sku ?? '—',
+      quantity: row.quantity,
+      unitPrice: row.unit_price,
+      costPrice: row.cost_price,
+      when: formatDateTime(row.allocated_at),
+    }
+  })
+
+  const stock: StockOption[] = (stockResult.data ?? []).map((row) => ({
+    id: row.id,
+    name: row.name,
+    sku: row.sku,
+    quantity: row.quantity,
+    sellingPrice: row.selling_price,
+  }))
+
+  const partsRevenue = fitted.reduce((sum, part) => sum + part.quantity * part.unitPrice, 0)
+
   return (
     <div className="mx-auto max-w-7xl">
       <div className="mb-7 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -68,8 +116,11 @@ export default async function RepairJobPage({ params }: { params: Promise<{ id: 
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[1.35fr_.65fr]">
-        <div className="space-y-6"><JobWorkspace jobId={job.id} status={job.status} diagnosis={job.diagnosis} estimatedCost={job.estimated_cost} finalCost={job.final_cost} notes={job.notes} /></div>
-        <aside className="space-y-6"><section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"><h2 className="text-sm font-bold uppercase tracking-wider text-slate-500">Device intake</h2><dl className="mt-5 space-y-4 text-sm"><div><dt className="text-slate-500">Device</dt><dd className="mt-1 font-semibold text-slate-950">{job.device_type} · {job.device_brand} {job.device_model || ''}</dd></div><div><dt className="text-slate-500">Serial / tag</dt><dd className="mt-1 font-mono text-slate-800">{job.serial_number || 'Not recorded'}</dd></div><div><dt className="text-slate-500">Reported fault</dt><dd className="mt-1 whitespace-pre-wrap leading-6 text-slate-800">{job.reported_fault}</dd></div><div><dt className="text-slate-500">Assigned technician</dt><dd className="mt-1 font-semibold text-slate-800">{job.technician?.full_name || 'Unassigned'}</dd></div></dl></section><section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"><h2 className="text-sm font-bold uppercase tracking-wider text-slate-500">Customer</h2>{job.customer ? <div className="mt-5 space-y-2 text-sm"><p className="font-bold text-slate-950">{job.customer.full_name}</p>{job.customer.phone && <a href={`tel:${job.customer.phone}`} className="block font-semibold text-brand-700 hover:text-brand-900">{job.customer.phone}</a>}{job.customer.email && <a href={`mailto:${job.customer.email}`} className="block text-slate-700 hover:text-brand-700">{job.customer.email}</a>}{job.customer.address && <p className="pt-2 leading-6 text-slate-600">{job.customer.address}</p>}</div> : <p className="mt-5 text-sm text-slate-500">Customer details are unavailable.</p>}</section><section className="rounded-2xl border border-slate-200 bg-slate-950 p-6 text-white"><p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-400">Financial snapshot</p><div className="mt-4 grid grid-cols-2 gap-4"><div><p className="text-xs text-slate-400">Estimate</p><p className="mt-1 text-lg font-black">{job.estimated_cost === null ? '—' : formatCurrency(job.estimated_cost)}</p></div><div><p className="text-xs text-slate-400">Final cost</p><p className="mt-1 text-lg font-black">{job.final_cost === null ? '—' : formatCurrency(job.final_cost)}</p></div></div></section></aside>
+        <div className="space-y-6">
+          <JobWorkspace jobId={job.id} status={job.status} diagnosis={job.diagnosis} estimatedCost={job.estimated_cost} finalCost={job.final_cost} notes={job.notes} />
+          <PartsPanel jobId={job.id} status={job.status} fitted={fitted} stock={stock} />
+        </div>
+        <aside className="space-y-6"><section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"><h2 className="text-sm font-bold uppercase tracking-wider text-slate-500">Device intake</h2><dl className="mt-5 space-y-4 text-sm"><div><dt className="text-slate-500">Device</dt><dd className="mt-1 font-semibold text-slate-950">{job.device_type} · {job.device_brand} {job.device_model || ''}</dd></div><div><dt className="text-slate-500">Serial / tag</dt><dd className="mt-1 font-mono text-slate-800">{job.serial_number || 'Not recorded'}</dd></div><div><dt className="text-slate-500">Reported fault</dt><dd className="mt-1 whitespace-pre-wrap leading-6 text-slate-800">{job.reported_fault}</dd></div><div><dt className="text-slate-500">Assigned technician</dt><dd className="mt-1 font-semibold text-slate-800">{job.technician?.full_name || 'Unassigned'}</dd></div></dl></section><section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"><h2 className="text-sm font-bold uppercase tracking-wider text-slate-500">Customer</h2>{job.customer ? <div className="mt-5 space-y-2 text-sm"><p className="font-bold text-slate-950">{job.customer.full_name}</p>{job.customer.phone && <a href={`tel:${job.customer.phone}`} className="block font-semibold text-brand-700 hover:text-brand-900">{job.customer.phone}</a>}{job.customer.email && <a href={`mailto:${job.customer.email}`} className="block text-slate-700 hover:text-brand-700">{job.customer.email}</a>}{job.customer.address && <p className="pt-2 leading-6 text-slate-600">{job.customer.address}</p>}</div> : <p className="mt-5 text-sm text-slate-500">Customer details are unavailable.</p>}</section><section className="rounded-2xl border border-slate-200 bg-slate-950 p-6 text-white"><p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-400">Financial snapshot</p><div className="mt-4 grid grid-cols-2 gap-4"><div><p className="text-xs text-slate-400">Estimate</p><p className="mt-1 text-lg font-black">{job.estimated_cost === null ? '—' : formatCurrency(job.estimated_cost)}</p></div><div><p className="text-xs text-slate-400">Final cost</p><p className="mt-1 text-lg font-black">{job.final_cost === null ? '—' : formatCurrency(job.final_cost)}</p></div></div>{partsRevenue > 0 ? <div className="mt-4 border-t border-white/10 pt-3"><p className="text-xs text-slate-400">Parts fitted</p><p className="mt-1 text-sm font-bold">{formatCurrency(partsRevenue)}</p>{/* Flagged when the final cost does not cover the parts, which usually means the final cost has not been updated since fitting them. */}{job.final_cost !== null && job.final_cost < partsRevenue ? <p className="mt-1 text-[11px] leading-4 text-amber-300">Final cost is below the parts total — check it before invoicing.</p> : null}</div> : null}</section></aside>
       </div>
     </div>
   )

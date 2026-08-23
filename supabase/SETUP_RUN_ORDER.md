@@ -27,6 +27,7 @@ Open **Supabase Dashboard → SQL Editor → New query**. Copy and run these fil
 15. `supabase/migrations/20240101000014_agent_conversations.sql`
 16. `supabase/migrations/20240101000015_invoice_payments.sql`
 17. `supabase/migrations/20240101000016_customer_records.sql`
+18. `supabase/migrations/20240101000017_job_parts.sql`
 
 Do **not** start at 00008. Do **not** run `SETUP_PART_A.sql` or `SETUP_PART_B.sql` during this baseline setup. Those are a later expanded CRM/RBAC architecture and require a separately reviewed migration plan.
 
@@ -49,7 +50,7 @@ The result must show `role = admin` and `is_active = true`.
 
 ## Verify the installation
 
-Run this after all 17 migrations:
+Run this after all 18 migrations:
 
 ```sql
 SELECT
@@ -96,6 +97,41 @@ Then check the customer picker has something in it, after adding one at
 SELECT count(*) AS customers FROM public.profiles WHERE role = 'customer';
 ```
 
+### Confirm stock now moves when a part is fitted
+
+Migration `00017` adds the cost captured at the moment of fitting, plus returns and
+per-job totals. Before it is run, the parts panel on a job card cannot record cost,
+so job margin stays unknown.
+
+```sql
+SELECT
+  EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'job_parts_allocated'
+      AND column_name = 'cost_price'
+  ) AS has_cost_price,
+  to_regprocedure('public.return_part_from_job(uuid)')            IS NOT NULL AS has_return,
+  to_regprocedure('public.job_parts_summary(uuid)')               IS NOT NULL AS has_summary,
+  to_regprocedure('public.item_allocation_history(uuid,integer)') IS NOT NULL AS has_history;
+```
+
+All four must be `true`.
+
+Then fit a part on any approved job at `/admin/jobs/<id>` and confirm the shelf
+count fell by the quantity fitted. If the count does not move, stock is fiction and
+nothing below it can be trusted:
+
+```sql
+SELECT i.sku, i.name, i.quantity AS on_shelf,
+       coalesce(sum(a.quantity), 0) AS fitted_to_jobs
+FROM public.inventory_items i
+LEFT JOIN public.job_parts_allocated a ON a.item_id = i.id
+GROUP BY i.id, i.sku, i.name, i.quantity
+ORDER BY fitted_to_jobs DESC
+LIMIT 10;
+```
+
 ## Verify the booking functions are not reachable from the browser
 
 Migration `00012` creates functions that write bookings and drive their
@@ -116,7 +152,11 @@ SELECT
   has_function_privilege('anon', 'public.verify_agent_conversation(uuid,text)', 'EXECUTE')           AS anon_verify_chat,
   has_function_privilege('anon', 'public.record_invoice_payment(uuid,numeric,payment_method,text,text,uuid)', 'EXECUTE') AS anon_record_payment,
   has_function_privilege('anon', 'public.delete_invoice_payment(uuid)', 'EXECUTE')                   AS anon_delete_payment,
-  has_function_privilege('anon', 'public.upsert_customer(text,text,text,text)', 'EXECUTE')           AS anon_upsert_customer;
+  has_function_privilege('anon', 'public.upsert_customer(text,text,text,text)', 'EXECUTE')           AS anon_upsert_customer,
+  has_function_privilege('anon', 'public.allocate_part_to_job(uuid,uuid,integer,uuid)', 'EXECUTE')   AS anon_allocate_part,
+  has_function_privilege('anon', 'public.return_part_from_job(uuid)', 'EXECUTE')                     AS anon_return_part,
+  has_function_privilege('anon', 'public.job_parts_summary(uuid)', 'EXECUTE')                        AS anon_parts_summary,
+  has_function_privilege('anon', 'public.item_allocation_history(uuid,integer)', 'EXECUTE')          AS anon_parts_history;
 ```
 
 **Every column must return `false`.** If any returns `true`, re-run the

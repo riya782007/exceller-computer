@@ -3,7 +3,8 @@
 import { useState, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { createInvoice, type InvoiceInput } from '@/lib/actions/invoices'
-import { IconCheck, IconClose, IconReceipt } from '@/components/admin/icons'
+import { getJobPartsForInvoice } from '@/lib/actions/job-parts'
+import { IconCheck, IconClose, IconReceipt, IconWrench } from '@/components/admin/icons'
 import { calculateLineAmount, calculateSubtotal, calculateTax } from '@/lib/utils/tax-engine'
 import { formatCurrency } from '@/lib/utils'
 import type { TaxType } from '@/types'
@@ -55,6 +56,10 @@ export function InvoiceForm({ customers, jobs }: InvoiceFormProps) {
     { id: generateId(), description: '', quantity: 1, unit_price: 0, hsn_sac: '' },
   ])
 
+  const [partsLoading, setPartsLoading] = useState(false)
+  const [partsNotice, setPartsNotice] = useState<{ tone: 'success' | 'info' | 'error'; message: string } | null>(null)
+  const [loadedPartsFor, setLoadedPartsFor] = useState<string | null>(null)
+
   // Filter jobs by selected customer
   const filteredJobs = customerId
     ? jobs.filter((j) => j.customer_id === customerId)
@@ -90,6 +95,64 @@ export function InvoiceForm({ customers, jobs }: InvoiceFormProps) {
       prev.map((item) => (item.id === id ? { ...item, [field]: value } : item))
     )
   }, [])
+
+  /*
+   * Pulling the fitted parts in rather than retyping them.
+   *
+   * Retyping is where a wrong price or a forgotten part comes from, and the
+   * customer only ever queries the mistakes in their favour. Parts are appended,
+   * not substituted, because labour is nearly always a separate line the user
+   * still has to add. `loadedPartsFor` stops a second click silently billing
+   * everything twice.
+   */
+  async function handleLoadParts() {
+    if (!jobId || partsLoading) return
+    setPartsLoading(true)
+    setPartsNotice(null)
+
+    const result = await getJobPartsForInvoice(jobId)
+
+    if (!result.success) {
+      setPartsNotice({ tone: 'error', message: result.error })
+      setPartsLoading(false)
+      return
+    }
+
+    if (result.data.length === 0) {
+      setPartsNotice({
+        tone: 'info',
+        message:
+          'No parts have been fitted to this job yet. Fit them on the job card first and they will appear here, or type the lines in by hand.',
+      })
+      setPartsLoading(false)
+      return
+    }
+
+    const loaded: LineItem[] = result.data.map((part) => ({
+      id: generateId(),
+      description: part.description,
+      quantity: part.quantity,
+      unit_price: part.unitPrice,
+      hsn_sac: part.hsnSac,
+    }))
+
+    setItems((prev) => {
+      // Drop the untouched placeholder rows so the invoice does not open with a
+      // blank line above the real ones.
+      const kept = prev.filter(
+        (item) => item.description.trim() !== '' || item.unit_price > 0 || item.quantity !== 1
+      )
+      return [...kept, ...loaded]
+    })
+
+    const total = result.data.reduce((sum, part) => sum + part.quantity * part.unitPrice, 0)
+    setPartsNotice({
+      tone: 'success',
+      message: `Added ${loaded.length} part line${loaded.length === 1 ? '' : 's'} totalling ${formatCurrency(total)} at the prices captured when they were fitted. Add labour as a separate line.`,
+    })
+    setLoadedPartsFor(jobId)
+    setPartsLoading(false)
+  }
 
   // Submit
   async function handleSubmit(e: React.FormEvent) {
@@ -236,7 +299,22 @@ export function InvoiceForm({ customers, jobs }: InvoiceFormProps) {
             <select
               id="job"
               value={jobId}
-              onChange={(e) => setJobId(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value
+                setJobId(next)
+                // Switching jobs after loading parts leaves the other job's parts
+                // sitting in the list. Saying so beats letting one customer be
+                // billed for another's screen.
+                setPartsNotice(
+                  loadedPartsFor && loadedPartsFor !== next
+                    ? {
+                        tone: 'error',
+                        message:
+                          'The line items below still contain the parts loaded from the previous job. Remove them before loading this job’s parts, or they will both be billed.',
+                      }
+                    : null
+                )
+              }}
               className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm shadow-sm focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
               disabled={loading || !customerId}
             >
@@ -249,6 +327,46 @@ export function InvoiceForm({ customers, jobs }: InvoiceFormProps) {
             </select>
           </div>
         </div>
+
+        {/* Fitted parts become line items, rather than being retyped from the job card. */}
+        {jobId ? (
+          <div className="mt-4 rounded-lg border border-brand-200 bg-brand-50/60 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <IconWrench className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" />
+                <p className="text-xs text-slate-700">
+                  <span className="font-semibold text-slate-900">Bill the parts already fitted.</span> They come in at
+                  the price captured when each was fitted, so the invoice matches what was quoted.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleLoadParts}
+                disabled={loading || partsLoading || loadedPartsFor === jobId}
+                className="shrink-0 rounded-md bg-brand-600 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-brand-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+              >
+                {partsLoading
+                  ? 'Loading…'
+                  : loadedPartsFor === jobId
+                    ? 'Parts loaded'
+                    : 'Load fitted parts'}
+              </button>
+            </div>
+            {partsNotice ? (
+              <p
+                className={`mt-3 rounded-md px-3 py-2 text-xs font-medium ${
+                  partsNotice.tone === 'error'
+                    ? 'bg-red-50 text-red-800'
+                    : partsNotice.tone === 'success'
+                      ? 'bg-emerald-50 text-emerald-800'
+                      : 'bg-amber-50 text-amber-800'
+                }`}
+              >
+                {partsNotice.message}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       {/* Tax Type */}

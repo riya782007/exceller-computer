@@ -239,7 +239,13 @@ export interface Database {
           job_id: string
           item_id: string
           quantity: number
+          /** Selling price when the part was fitted, not today's. */
           unit_price: number
+          /**
+           * Cost when the part was fitted. Null on rows created before migration
+           * 00017, which is why margin reporting counts unknowns separately.
+           */
+          cost_price: number | null
           allocated_by: string | null
           allocated_at: string
           created_at: string
@@ -250,6 +256,7 @@ export interface Database {
           item_id: string
           quantity: number
           unit_price: number
+          cost_price?: number | null
           allocated_by?: string | null
           allocated_at?: string
           created_at?: string
@@ -968,6 +975,9 @@ export interface Database {
       [_ in never]: never
     }
     Functions: {
+      // Deducts stock and records the allocation in one locked transaction.
+      // RAISEs on insufficient stock or a job that has not been approved yet;
+      // those messages are staff-facing and surfaced verbatim.
       allocate_part_to_job: {
         Args: {
           p_job_id: string
@@ -976,6 +986,37 @@ export interface Database {
           p_allocated_by: string | null
         }
         Returns: string
+      }
+      // Puts stock back and removes the allocation. Refuses once the device has
+      // been delivered. Returns { ok, returned, item_id } or { ok: false, error }.
+      return_part_from_job: {
+        Args: { p_allocation_id: string }
+        Returns: Json
+      }
+      // Totals for one job. `parts_cost` sums only rows with a known cost and
+      // `unknown_cost_lines` reports the rest, so margin is never overstated.
+      job_parts_summary: {
+        Args: { p_job_id: string }
+        Returns: Array<{
+          line_count: number
+          total_units: number
+          parts_revenue: number
+          parts_cost: number
+          unknown_cost_lines: number
+        }>
+      }
+      // Which jobs consumed an item's units, so a stock count can be reconciled.
+      item_allocation_history: {
+        Args: { p_item_id: string; p_limit?: number }
+        Returns: Array<{
+          allocation_id: string
+          job_id: string
+          job_card_number: string
+          quantity: number
+          unit_price: number
+          allocated_at: string
+          job_status: JobStatus
+        }>
       }
       transition_job_status: {
         Args: {
