@@ -18,6 +18,18 @@ export type UserRole = 'admin' | 'technician' | 'customer'
  */
 export type NotificationSeverity = 'info' | 'action' | 'urgent'
 
+/**
+ * Where a stored coordinate came from. Migration 00019.
+ *
+ * Stored as TEXT with a CHECK rather than an enum, so adding a provider later does not
+ * need an `ALTER TYPE` that cannot run inside a transaction.
+ *
+ * The distinction is the whole point: 'device_gps' is accurate to tens of metres,
+ * 'pincode_centroid' to kilometres. They occupy the same two columns, so without this
+ * a technician gets sent confidently to the wrong street.
+ */
+export type GeoSourceValue = 'device_gps' | 'geocoded' | 'pincode_centroid' | 'manual'
+
 export type JobStatus =
   | 'received'
   | 'diagnosed'
@@ -507,6 +519,11 @@ export interface Database {
           city: string
           latitude: number | null
           longitude: number | null
+          // Migration 00019. geo_source is what stops a ~2km pincode guess being
+          // read as a ~20m device fix; nothing may show a distance without it.
+          geo_source: GeoSourceValue | null
+          geo_accuracy_m: number | null
+          distance_km: number | null
           slot_start: string
           slot_end: string
           status: BookingStatus
@@ -595,6 +612,11 @@ export interface Database {
           supports_on_site: boolean
           pickup_fee: number
           is_active: boolean
+          // Migration 00019. Seeded approximately, then refined from real device
+          // fixes; centroid_samples says how many observations back it.
+          latitude: number | null
+          longitude: number | null
+          centroid_samples: number
           created_at: string
           updated_at: string
         }
@@ -605,6 +627,9 @@ export interface Database {
           supports_on_site?: boolean
           pickup_fee?: number
           is_active?: boolean
+          latitude?: number | null
+          longitude?: number | null
+          centroid_samples?: number
         }
         Update: {
           area_name?: string
@@ -612,6 +637,9 @@ export interface Database {
           supports_on_site?: boolean
           pickup_fee?: number
           is_active?: boolean
+          latitude?: number | null
+          longitude?: number | null
+          centroid_samples?: number
           updated_at?: string
         }
         Relationships: []
@@ -980,6 +1008,38 @@ export interface Database {
           }
         ]
       }
+      // Migration 00019. RLS on with no policies: a row maps a customer's street
+      // address to coordinates. `found: false` records a genuine miss so the same
+      // dead address is not looked up again on a free, donated service.
+      geocode_cache: {
+        Row: {
+          query_key: string
+          latitude: number | null
+          longitude: number | null
+          display_name: string | null
+          found: boolean
+          provider: string
+          hit_count: number
+          created_at: string
+          last_used_at: string
+        }
+        Insert: {
+          query_key: string
+          latitude?: number | null
+          longitude?: number | null
+          display_name?: string | null
+          found?: boolean
+          provider?: string
+          hit_count?: number
+          created_at?: string
+          last_used_at?: string
+        }
+        Update: {
+          hit_count?: number
+          last_used_at?: string
+        }
+        Relationships: []
+      }
       // Migration 00018. RLS is enabled with no policies: bodies quote customer
       // names and amounts, so only service_role may read them.
       notifications: {
@@ -1058,6 +1118,68 @@ export interface Database {
       [_ in never]: never
     }
     Functions: {
+      /* -------------------------------------------- geolocation, migration 00019 */
+
+      // Straight-line km. Road distance is longer — treat as a lower bound.
+      haversine_km: {
+        Args: { p_lat1: number; p_lon1: number; p_lat2: number; p_lon2: number }
+        Returns: number | null
+      }
+      // The workshop's coordinates, in one place, so a move is a one-line change.
+      workshop_origin: {
+        Args: Record<string, never>
+        Returns: Array<{ latitude: number; longitude: number }>
+      }
+      // Coverage, distance and provenance for an address. JSONB so a field can be
+      // added later without every caller changing.
+      resolve_service_location: {
+        Args: {
+          p_pincode: string
+          p_latitude?: number | null
+          p_longitude?: number | null
+          p_accuracy_m?: number | null
+        }
+        Returns: Json
+      }
+      // Attaches a device fix to a booking that already exists, which is what makes
+      // "a geolocation failure cannot fail a booking" structural rather than hoped for.
+      set_booking_location: {
+        Args: {
+          p_reference: string
+          p_latitude: number
+          p_longitude: number
+          p_accuracy_m?: number | null
+        }
+        Returns: Json
+      }
+      // Folds an observed fix into a pincode centroid. Rejects fixes worse than
+      // 100m, and anything over 8km out — that is a mistyped pincode, not an edge case.
+      refine_pincode_centroid: {
+        Args: { p_pincode: string; p_latitude: number; p_longitude: number; p_accuracy_m: number | null }
+        Returns: boolean
+      }
+      // Today's doorstep visits, furthest first — the furthest job decides whether a
+      // run is worth making.
+      field_visits_for_day: {
+        Args: { p_day?: string | null }
+        Returns: Array<{
+          booking_id: string
+          reference: string
+          full_name: string
+          phone: string
+          mode: ServiceMode
+          status: BookingStatus
+          address_line: string | null
+          locality: string | null
+          pincode: string | null
+          latitude: number | null
+          longitude: number | null
+          geo_source: GeoSourceValue | null
+          distance_km: number | null
+          slot_start: string
+        }>
+      }
+
       // Migration 00018. Returns null when dedupe_key already existed, which is
       // how a retried webhook is stopped from buzzing the owner twice.
       create_notification: {

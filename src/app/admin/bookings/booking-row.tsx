@@ -13,6 +13,8 @@ import {
 import type { ActionResult, BookingStatus, ServiceMode } from '@/types'
 import { IconCheck, IconClose, IconPhone, IconWhatsApp, IconWrench } from '@/components/admin/icons'
 import { StatusPill, type PillTone } from '@/components/admin/ui'
+import { LocationLine } from '@/components/admin/location-line'
+import type { GeoSource } from '@/lib/geo/distance'
 
 export interface QueueBooking {
   id: string
@@ -24,6 +26,17 @@ export interface QueueBooking {
   detail: string | null
   mode: ServiceMode
   address: string | null
+  /** Migration 00019. Provenance travels with the coordinates, never separately. */
+  geo: {
+    addressLine: string | null
+    locality: string | null
+    pincode: string | null
+    latitude: number | null
+    longitude: number | null
+    geoSource: GeoSource | null
+    geoAccuracyMetres: number | null
+    distanceKm: number | null
+  } | null
   slotLabel: string
   /** Pre-computed server-side so every viewer reads the same wording. */
   timing: string
@@ -129,7 +142,15 @@ export function BookingRow({
             {MODE_LABEL[booking.mode]} · {booking.device} · {booking.need}
           </p>
           {booking.detail ? <p className="mt-0.5 line-clamp-2 text-xs text-slate-500">{booking.detail}</p> : null}
-          {booking.address ? <p className="mt-1 text-xs text-slate-500">{booking.address}</p> : null}
+          {/*
+            Doorstep bookings get the full location block with a distance and a
+            navigation link. A walk-in only ever needs the address, if that.
+          */}
+          {booking.geo && booking.mode !== 'walk_in' ? (
+            <LocationLine {...booking.geo} />
+          ) : booking.address ? (
+            <p className="mt-1 text-xs text-slate-500">{booking.address}</p>
+          ) : null}
 
           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
             <span className="font-semibold text-slate-500">{booking.phone}</span>
