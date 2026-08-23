@@ -20,11 +20,22 @@ const PAYMENT_METHODS = ['cash', 'upi', 'card', 'netbanking', 'cheque', 'credit'
 
 const recordSchema = z.object({
   invoiceId: z.string().uuid('Invalid invoice.'),
-  // Coerced because this arrives from a number input as a string.
-  amount: z.coerce
-    .number()
-    .positive('Enter an amount greater than zero.')
-    .max(10_000_000, 'That amount looks wrong. Check it before recording.'),
+  /*
+   * Accepts either form, because this arrives from a text input as a string.
+   *
+   * Commas are stripped before parsing: people type ₹2,500 the way they say it,
+   * and `Number('2,500')` is NaN — which would have rejected a perfectly clear
+   * amount with a confusing message. `z.coerce.number()` does not handle that,
+   * and its NaN message ("expected number, received nan") is no use to anyone
+   * standing at a counter.
+   */
+  amount: z
+    .union([z.string(), z.number()])
+    .transform((value) =>
+      typeof value === 'number' ? value : Number(value.trim().replace(/,/g, '').replace(/^₹\s*/, ''))
+    )
+    .refine((value) => Number.isFinite(value) && value > 0, 'Enter an amount greater than zero.')
+    .refine((value) => value <= 10_000_000, 'That amount looks wrong. Check it before recording.'),
   method: z.enum(PAYMENT_METHODS),
   reference: z.string().trim().max(80).optional().or(z.literal('')),
   notes: z.string().trim().max(300).optional().or(z.literal('')),
