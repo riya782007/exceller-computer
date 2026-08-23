@@ -90,6 +90,30 @@ interface MoneyTotal {
 }
 
 /**
+ * What is genuinely still owed, from `outstanding_invoice_total()`.
+ *
+ * This used to sum the full `total` of invoices marked 'pending' and ignore
+ * 'partial' altogether — so an invoice with ₹5,500 of ₹6,000 collected counted for
+ * nothing, while one with ₹500 collected counted for the whole ₹6,000. Now that
+ * payments are recorded individually, the balance can be computed properly, in SQL.
+ */
+async function outstandingMoney(supabase: ReturnType<typeof createAdminClient>): Promise<MoneyTotal> {
+  try {
+    const { data, error } = await supabase.rpc('outstanding_invoice_total')
+    if (error) return { total: 0, count: 0, failed: true }
+
+    const row = Array.isArray(data) ? data[0] : null
+    return {
+      total: Number(row?.outstanding ?? 0),
+      count: Number(row?.invoice_count ?? 0),
+      failed: false,
+    }
+  } catch {
+    return { total: 0, count: 0, failed: true }
+  }
+}
+
+/**
  * Sums invoice totals across *all* matching rows by paging, so a busy month
  * cannot silently truncate the figure the owner is reading.
  */
@@ -220,7 +244,7 @@ export default async function DashboardPage() {
     ])
 
   const [pendingMoney, todayMoney] = await Promise.all([
-    sumInvoiceTotals(supabase, 'pending'),
+    outstandingMoney(supabase),
     sumInvoiceTotals(supabase, 'paid', dayStart),
   ])
 

@@ -7,6 +7,7 @@ export type {
   BotState,
   TaxType,
   PaymentStatus,
+  PaymentMethod,
   BookingStatus,
   ServiceMode,
   Json,
