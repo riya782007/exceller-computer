@@ -130,6 +130,54 @@ SELECT cron.schedule(
 );
 ```
 
+## Get told when work arrives (Telegram — about a minute, free)
+
+Do this one **first**. Until an alert channel exists, a booking made at 9pm is
+discovered the next morning, and the entire console is built around replying
+within the hour.
+
+Telegram is the recommended channel, and deliberately ranked above WhatsApp for
+this job. WhatsApp only permits a free-form message within 24 hours of the
+recipient writing to you, so alerting the owner's own mobile needs a Meta-approved
+template and a review queue. Telegram has no template review, no messaging window,
+no per-message cost, and no limit that matters at this volume.
+
+### 1. Create the bot
+
+1. Open Telegram and message **@BotFather**.
+2. Send `/newbot`, then follow the two prompts (a display name, then a username
+   ending in `bot`).
+3. It replies with a token like `123456789:AAE...`. Put that in
+   `TELEGRAM_BOT_TOKEN`.
+
+### 2. Find your chat id
+
+A bot cannot message you until **you have messaged it first** — this is Telegram's
+anti-spam rule and the most common reason setup appears broken.
+
+1. Open your new bot and send it anything, e.g. `hello`.
+2. Visit this in a browser, with your token substituted:
+   `https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates`
+3. Find `"chat":{"id":123456789` in the response. That number is your chat id —
+   put it in `TELEGRAM_CHAT_ID`.
+
+### 3. Arm the morning briefing
+
+Set `CRON_SECRET` to any long random string. Vercel attaches it to scheduled
+invocations; without it the briefing endpoint refuses to run, deliberately, so
+nobody who guesses the URL can make your phone buzz.
+
+The schedule itself is already committed in `vercel.json` — 03:30 UTC, which is
+09:00 IST.
+
+### 4. Prove it works
+
+Redeploy, then open **`/admin/settings`** and press **Send a test alert**. It
+reports which channel delivered, or exactly why nothing did. There is also
+**Check Telegram token**, which asks Telegram rather than checking that the
+variable is merely non-empty — a revoked token looks identical to a working one
+until something needs delivering.
+
 ## Collect payments by UPI (no gateway, no fee)
 
 Set one variable and every invoice gains a scannable QR and a tappable link.

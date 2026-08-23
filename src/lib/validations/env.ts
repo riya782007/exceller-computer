@@ -25,6 +25,12 @@ const serverEnvSchema = z.object({
   ADMIN_ACCESS_CODE: z.string().min(1).optional(),
   ADMIN_SESSION_SECRET: z.string().min(8).optional(),
 
+  // Owner alerts. Telegram is the primary channel because it has no messaging
+  // window and needs no template approval.
+  TELEGRAM_BOT_TOKEN: z.string().min(1).optional(),
+  TELEGRAM_CHAT_ID: z.string().min(1).optional(),
+  CRON_SECRET: z.string().min(1).optional(),
+
   // UPI collection. No gateway, so no API keys — just the shop's own address.
   UPI_VPA: z.string().min(3).optional(),
   UPI_PAYEE_NAME: z.string().min(1).optional(),
