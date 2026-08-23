@@ -4,6 +4,10 @@ import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { cn } from '@/lib/utils'
 import { createBooking } from '@/lib/actions/bookings'
+import { attachBookingLocation } from '@/lib/actions/geo'
+import { useDeviceLocation } from '@/lib/geo/use-device-location'
+import { formatDistance, haversineKm, WORKSHOP_ORIGIN } from '@/lib/geo/distance'
+import { LocationShare } from './location-share'
 import type { AvailabilityByMode, ServiceArea } from '@/lib/actions/bookings'
 import type { BookingDay } from '@/lib/booking/slots'
 import type { ServiceMode } from '@/types'
@@ -155,6 +159,13 @@ export function BookingFlow({
   const [consentService, setConsentService] = useState(false)
   const [consentMarketing, setConsentMarketing] = useState(false)
 
+  /*
+   * Never requested automatically. A geolocation prompt on page load gets denied, and
+   * a denial is sticky per origin in Chrome — one badly-timed prompt would permanently
+   * cost us the best location data available for that customer.
+   */
+  const deviceLocation = useDeviceLocation()
+
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [confirmation, setConfirmation] = useState<{
@@ -287,6 +298,22 @@ export function BookingFlow({
     if (!result.success) {
       setError(result.error)
       return
+    }
+
+    /*
+     * Attach the precise fix *after* the booking exists, and never await it in a way
+     * that could affect the outcome. The booking is already saved and the customer is
+     * about to see their reference — a failure to record coordinates must not turn a
+     * successful booking into an error message, and the pincode centroid already
+     * covers the fallback.
+     */
+    if (deviceLocation.location && selectedMode.needsAddress) {
+      void attachBookingLocation({
+        reference: result.data.reference,
+        latitude: deviceLocation.location.latitude,
+        longitude: deviceLocation.location.longitude,
+        accuracyMetres: deviceLocation.location.accuracyMetres,
+      })
     }
 
     setConfirmation({
@@ -623,6 +650,31 @@ export function BookingFlow({
                   className={cn(inputClass, 'resize-y')}
                 />
               </label>
+
+              {/*
+                Only offered once the pincode is valid. Asking for a location before we
+                know whether we even cover the area would be requesting a permission we
+                might have no use for.
+              */}
+              {pincodeComplete ? (
+                <LocationShare
+                  location={deviceLocation.location}
+                  status={deviceLocation.status}
+                  message={deviceLocation.message}
+                  onRequest={deviceLocation.request}
+                  onClear={deviceLocation.clear}
+                  distanceLabel={
+                    deviceLocation.location
+                      ? formatDistance(
+                          haversineKm(WORKSHOP_ORIGIN, {
+                            latitude: deviceLocation.location.latitude,
+                            longitude: deviceLocation.location.longitude,
+                          })
+                        )
+                      : null
+                  }
+                />
+              ) : null}
             </div>
           ) : null}
         </div>

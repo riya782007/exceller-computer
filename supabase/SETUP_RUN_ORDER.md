@@ -29,6 +29,7 @@ Open **Supabase Dashboard → SQL Editor → New query**. Copy and run these fil
 17. `supabase/migrations/20240101000016_customer_records.sql`
 18. `supabase/migrations/20240101000017_job_parts.sql`
 19. `supabase/migrations/20240101000018_live_notifications.sql`
+20. `supabase/migrations/20240101000019_geolocation.sql`
 
 Do **not** start at 00008. Do **not** run `SETUP_PART_A.sql` or `SETUP_PART_B.sql` during this baseline setup. Those are a later expanded CRM/RBAC architecture and require a separately reviewed migration plan.
 
@@ -51,7 +52,7 @@ The result must show `role = admin` and `is_active = true`.
 
 ## Verify the installation
 
-Run this after all 19 migrations:
+Run this after all 20 migrations:
 
 ```sql
 SELECT
@@ -177,6 +178,61 @@ paste. To confirm which path is active:
 SELECT to_regprocedure('realtime.send(jsonb,text,text,boolean)') IS NOT NULL AS broadcast_available;
 ```
 
+### Confirm bookings now carry a location
+
+Migration `00019` populates `bookings.latitude` / `longitude`, which have existed
+since `00012` with nothing ever writing to them.
+
+```sql
+SELECT
+  to_regprocedure('public.haversine_km(numeric,numeric,numeric,numeric)') IS NOT NULL AS has_haversine,
+  to_regprocedure('public.workshop_origin()')                             IS NOT NULL AS has_origin,
+  to_regprocedure('public.resolve_service_location(text,numeric,numeric,numeric)') IS NOT NULL AS has_resolve,
+  to_regprocedure('public.set_booking_location(text,numeric,numeric,numeric)')      IS NOT NULL AS has_set_location,
+  to_regclass('public.geocode_cache')                                     IS NOT NULL AS has_cache;
+```
+
+Check the seeded area centroids landed. Every serviced pincode must have a
+coordinate and a sane distance from the workshop — a distance above ~40 km means a
+centroid is wrong:
+
+```sql
+SELECT sp.pincode, sp.area_name, sp.latitude, sp.longitude, sp.centroid_samples,
+       public.haversine_km(o.latitude, o.longitude, sp.latitude, sp.longitude) AS km_from_shop
+FROM public.service_pincodes sp, public.workshop_origin() o
+ORDER BY km_from_shop;
+```
+
+**The seeded coordinates are approximate.** A pincode covers square kilometres and
+has no single true point. `centroid_samples` shows how many real device fixes have
+been folded in — the system corrects its own estimates as customers share locations,
+so these become measurements rather than guesses. To correct one by hand:
+
+```sql
+UPDATE public.service_pincodes
+SET latitude = 28.6220, longitude = 77.0560, centroid_samples = 0
+WHERE pincode = '110046';
+```
+
+If the workshop ever moves, change `public.workshop_origin()` and
+`WORKSHOP_ORIGIN` in `src/lib/geo/distance.ts`. Those are the only two places.
+
+Finally, make a doorstep booking on `/book` and confirm it was located:
+
+```sql
+SELECT reference, mode, pincode, geo_source, geo_accuracy_m, distance_km
+FROM public.bookings
+WHERE mode IN ('pickup_drop', 'on_site')
+ORDER BY created_at DESC
+LIMIT 5;
+```
+
+`geo_source` must be populated. `pincode_centroid` means the address was used;
+`device_gps` means the customer tapped "share my location", which is accurate to
+tens of metres. **Nothing in the console shows a distance without also showing which
+of the two it came from** — a 2 km guess and a 20 m fix occupy the same columns, and
+treating them alike sends a technician to the wrong street.
+
 ## Verify the booking functions are not reachable from the browser
 
 Migration `00012` creates functions that write bookings and drive their
@@ -204,7 +260,10 @@ SELECT
   has_function_privilege('anon', 'public.item_allocation_history(uuid,integer)', 'EXECUTE')          AS anon_parts_history,
   has_function_privilege('anon', 'public.create_notification(text,text,text,text,text,text,uuid,text)', 'EXECUTE') AS anon_create_notification,
   has_function_privilege('anon', 'public.mark_notifications_read(uuid[])', 'EXECUTE')               AS anon_mark_read,
-  has_function_privilege('anon', 'public.unread_notification_count()', 'EXECUTE')                   AS anon_unread_count;
+  has_function_privilege('anon', 'public.unread_notification_count()', 'EXECUTE')                   AS anon_unread_count,
+  has_function_privilege('anon', 'public.set_booking_location(text,numeric,numeric,numeric)', 'EXECUTE') AS anon_set_location,
+  has_function_privilege('anon', 'public.refine_pincode_centroid(text,numeric,numeric,numeric)', 'EXECUTE') AS anon_refine_centroid,
+  has_function_privilege('anon', 'public.field_visits_for_day(date)', 'EXECUTE')                    AS anon_field_visits;
 ```
 
 **Every column must return `false`.** If any returns `true`, re-run the

@@ -16,6 +16,7 @@ import {
   PanelHeader,
 } from '@/components/admin/ui'
 import { BookingRow, type QueueBooking, type SlotOption } from './booking-row'
+import { FieldRuns, type FieldVisit } from './field-runs'
 
 export const metadata: Metadata = { title: 'Bookings' }
 export const dynamic = 'force-dynamic'
@@ -62,7 +63,7 @@ export default async function BookingsPage() {
   const { data, error } = await supabase
     .from('bookings')
     .select(
-      'id, reference, full_name, phone, device_type, device_brand, device_model, issue_summary, service_slug, mode, address_line, locality, pincode, slot_start, slot_end, status, staff_note, consent_marketing, converted_job_id'
+      'id, reference, full_name, phone, device_type, device_brand, device_model, issue_summary, service_slug, mode, address_line, locality, pincode, latitude, longitude, geo_source, geo_accuracy_m, distance_km, slot_start, slot_end, status, staff_note, consent_marketing, converted_job_id'
     )
     .order('slot_start', { ascending: true })
     .limit(200)
@@ -98,6 +99,7 @@ export default async function BookingsPage() {
   const jobIds = rows.map((row) => row.converted_job_id).filter((id): id is string => Boolean(id))
   if (jobIds.length > 0) {
     const { data: jobs } = await supabase.from('repair_jobs').select('id, job_card_number').in('id', jobIds)
+
     for (const job of jobs ?? []) jobCardById.set(job.id, job.job_card_number)
   }
 
@@ -118,6 +120,19 @@ export default async function BookingsPage() {
       address: row.address_line
         ? [row.address_line, row.locality, row.pincode].filter(Boolean).join(', ')
         : null,
+      geo:
+        row.address_line || row.latitude !== null
+          ? {
+              addressLine: row.address_line,
+              locality: row.locality,
+              pincode: row.pincode,
+              latitude: row.latitude,
+              longitude: row.longitude,
+              geoSource: row.geo_source,
+              geoAccuracyMetres: row.geo_accuracy_m,
+              distanceKm: row.distance_km,
+            }
+          : null,
       slotLabel: formatSlotRange(row.slot_start, row.slot_end),
       timing,
       isPast,
@@ -146,6 +161,36 @@ export default async function BookingsPage() {
   const active = [...awaiting, ...confirmed].sort(
     (a, b) => Number(b.status === 'requested') - Number(a.status === 'requested')
   )
+
+  /*
+   * Today's doorstep runs, ordered by the database (furthest first). Fetched
+   * separately rather than derived from `queue` above, because that list is capped and
+   * scoped for the confirmation workflow — a visit scheduled for this afternoon could
+   * easily fall outside it, and the one visit missing from a route is the one that
+   * wastes the trip.
+   */
+  const { data: visitRows, error: visitsError } = await supabase.rpc('field_visits_for_day', { p_day: null })
+
+  // 42883 = function missing, i.e. migration 00019 has not been run.
+  const geoNotInstalled = visitsError?.code === '42883'
+
+  const fieldVisits: FieldVisit[] = (visitRows ?? []).map((row) => ({
+    bookingId: row.booking_id,
+    reference: row.reference,
+    name: row.full_name,
+    phone: row.phone,
+    mode: row.mode,
+    addressLine: row.address_line,
+    locality: row.locality,
+    pincode: row.pincode,
+    latitude: row.latitude,
+    longitude: row.longitude,
+    geoSource: row.geo_source,
+    distanceKm: row.distance_km,
+    slotStart: row.slot_start,
+    // The RPC returns the start; a two-hour window is the fixed shape of a slot.
+    slotEnd: new Date(new Date(row.slot_start).getTime() + 2 * 60 * 60 * 1000).toISOString(),
+  }))
 
   return (
     <div>
@@ -197,6 +242,9 @@ export default async function BookingsPage() {
           }
         />
       </section>
+
+      {/* Above the queue: this is a decision to make before the day starts, not a record. */}
+      <FieldRuns visits={fieldVisits} needsMigration={geoNotInstalled} />
 
       <Panel className="animate-rise mt-6 overflow-hidden">
         <PanelHeader
