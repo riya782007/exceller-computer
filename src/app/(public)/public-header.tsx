@@ -10,6 +10,7 @@ import { IconArrowRight, IconClose, IconPhone } from '@/components/marketing/ico
 
 const navigation = [
   { href: '/services', label: 'Services' },
+  { href: '/book', label: 'Book a repair' },
   { href: '/estimator', label: 'Price estimator' },
   { href: '/locations', label: 'Service areas' },
   { href: '/contact', label: 'Contact' },
@@ -107,10 +108,10 @@ export function PublicHeader() {
           </a>
 
           <Link
-            href="/estimator"
+            href="/book"
             className="ml-1 inline-flex items-center gap-1.5 rounded-full bg-slate-950 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-slate-800"
           >
-            Get an estimate
+            Book a repair
             <IconArrowRight className="h-3.5 w-3.5" />
           </Link>
         </nav>
@@ -159,11 +160,11 @@ export function PublicHeader() {
           ))}
 
           <Link
-            href="/estimator"
+            href="/book"
             onClick={() => setOpen(false)}
             className="mt-2 inline-flex items-center justify-center gap-2 rounded-lg bg-slate-950 px-4 py-3.5 text-sm font-bold text-white"
           >
-            Get an estimate
+            Book a repair
             <IconArrowRight className="h-4 w-4" />
           </Link>
           <a

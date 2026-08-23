@@ -7,6 +7,8 @@ export type {
   BotState,
   TaxType,
   PaymentStatus,
+  BookingStatus,
+  ServiceMode,
   Json,
 } from './database'
 

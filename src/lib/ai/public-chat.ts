@@ -101,12 +101,13 @@ export function selectVisitorRecommendations(message: string, offers: PublicAgen
 
 export function visitorActions(language: PublicChatLanguage) {
   const labels = {
-    en: { estimate: 'Get a price estimate', whatsapp: 'Chat on WhatsApp', call: 'Call the workshop' },
-    hi: { estimate: 'कीमत का अनुमान पाएं', whatsapp: 'WhatsApp पर बात करें', call: 'वर्कशॉप को कॉल करें' },
-    hinglish: { estimate: 'Price estimate dekhein', whatsapp: 'WhatsApp par baat karein', call: 'Workshop ko call karein' },
+    en: { book: 'Book a repair slot', estimate: 'Get a price estimate', whatsapp: 'Chat on WhatsApp', call: 'Call the workshop' },
+    hi: { book: 'रिपेयर स्लॉट बुक करें', estimate: 'कीमत का अनुमान पाएं', whatsapp: 'WhatsApp पर बात करें', call: 'वर्कशॉप को कॉल करें' },
+    hinglish: { book: 'Repair slot book karein', estimate: 'Price estimate dekhein', whatsapp: 'WhatsApp par baat karein', call: 'Workshop ko call karein' },
   }[language]
 
   return [
+    { label: labels.book, href: '/book', kind: 'internal' as const },
     { label: labels.estimate, href: '/estimator', kind: 'internal' as const },
     { label: labels.whatsapp, href: whatsappLink('Hi Exeller Computer, I need help with my device.'), kind: 'external' as const },
     { label: labels.call, href: `tel:${BUSINESS.phone}`, kind: 'phone' as const },
@@ -124,7 +125,7 @@ Accuracy rules:
 - Never claim live stock, exact part compatibility, a final repair price, payment status, a diagnosis, a technician assignment, pickup availability, repair completion time, warranty applicability, or a discount unless it is in the supplied context.
 - Make clear that a technician confirms the exact diagnosis, part availability, quote and final timeline after inspection.
 - Do not say a payment link has been generated or paid. Approved payment links, if any, are displayed separately by the website.
-- Never take payment, collect passwords, create a job, or promise a booking. Offer the estimator, WhatsApp, phone, or a human handoff when appropriate.
+- You may point the visitor to /book to request a two-hour slot. Be clear that a booking is a *request* the workshop confirms, that nothing is charged at booking, and that the price is confirmed only after a technician sees the device.\n- Never take payment, collect passwords, create a job, or promise that a slot is already confirmed. Offer the estimator, WhatsApp, phone, or a human handoff when appropriate.
 - For swelling batteries, burning smells, sparking, liquid damage, or a clicking drive: advise the visitor to stop using/powering the device where appropriate and contact the workshop promptly.
 - For refunds, legal issues, account security, or an upset visitor, acknowledge and ask them to contact a human on WhatsApp or phone.
 - Ask no more than one useful follow-up question when needed.

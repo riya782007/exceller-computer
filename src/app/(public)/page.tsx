@@ -74,7 +74,7 @@ const serviceHighlights: Array<{
 ]
 
 const process: Array<[string, string, string]> = [
-  ['01', 'Tell us the issue', 'Ask the assistant or use the estimator with your device and symptom.'],
+  ['01', 'Book a window', 'Pick a two-hour slot, or ask the assistant if you are unsure what is wrong.'],
   ['02', 'Receive a diagnosis', 'We inspect the device and explain the repair path and expected cost.'],
   ['03', 'Approve with confidence', 'Work begins only after you approve the estimate.'],
   ['04', 'Collect with clarity', 'Receive the device, invoice, and applicable warranty details.'],
@@ -110,11 +110,17 @@ export default function HomePage() {
 
             <div className="reveal reveal-3 mt-9 flex flex-col gap-3 sm:flex-row">
               <Link
-                href="/estimator"
+                href="/book"
                 className="group inline-flex items-center justify-center gap-2 rounded-xl bg-white px-6 py-4 text-sm font-extrabold text-slate-950 shadow-xl shadow-brand-950/30 transition hover:-translate-y-0.5 hover:bg-blue-50"
               >
-                Check your repair cost
+                Book a repair
                 <IconArrowRight className="h-4 w-4 transition group-hover:translate-x-0.5" />
+              </Link>
+              <Link
+                href="/estimator"
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 px-6 py-4 text-sm font-extrabold text-white backdrop-blur transition hover:bg-white/20"
+              >
+                Check the cost first
               </Link>
               <a
                 href={`tel:${BUSINESS.phone}`}
