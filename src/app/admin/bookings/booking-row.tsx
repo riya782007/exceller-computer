@@ -210,7 +210,9 @@ export function BookingRow({
                       setNotice(
                         data.already
                           ? `Already converted — job card ${data.jobCardNumber}.`
-                          : `Job card ${data.jobCardNumber} created. Find it under Jobs.`
+                          : data.customerCreated
+                            ? `Job card ${data.jobCardNumber} created, and ${booking.name} was added as a customer.`
+                            : `Job card ${data.jobCardNumber} created. Find it under Jobs.`
                       )
                     }
                   )
