@@ -3,11 +3,15 @@ import Link from 'next/link'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { whatsAppConfigStatus } from '@/lib/whatsapp/config'
 import { ownerAlertNumber } from '@/lib/whatsapp/notify'
+import { ownerAlertsConfigured } from '@/lib/notify/owner'
+import { telegramCredentials } from '@/lib/notify/telegram'
+import { AlertTester } from './alert-tester'
 import { BUSINESS, siteUrl } from '@/lib/constants'
 import { DEFAULT_TAX_CONFIG } from '@/types'
 import {
   IconAlert,
   IconArrowRight,
+  IconBolt,
   IconBox,
   IconChat,
   IconCheck,
@@ -74,6 +78,9 @@ export default async function SettingsPage() {
   const whatsapp = whatsAppConfigStatus()
   const hasOwnerAlerts = ownerAlertNumber() !== null
   const hasBookingTemplate = Boolean(process.env.WHATSAPP_TEMPLATE_BOOKING_CONFIRMED)
+  const hasTelegram = telegramCredentials() !== null
+  const alertsConfigured = ownerAlertsConfigured()
+  const hasCronSecret = Boolean(process.env.CRON_SECRET?.trim())
 
   // Probe the tables the newer features depend on, so "needs migration" is a
   // measured fact rather than a guess.
@@ -167,17 +174,27 @@ export default async function SettingsPage() {
       href: '/admin/whatsapp',
     },
     {
+      icon: IconBolt,
+      name: 'Alerts to your phone',
+      payoff: 'A booking at 9pm reaches you the same evening instead of next morning.',
+      state: alertsConfigured ? 'live' : 'blocked',
+      next: alertsConfigured
+        ? hasTelegram
+          ? 'Telegram is delivering new bookings, agent call-backs and the 9am briefing.'
+          : 'Delivering over WhatsApp. Telegram is more reliable for this — it has no 24-hour messaging window.'
+        : 'Nothing is telling you when work arrives. Telegram takes about a minute and is free: message @BotFather, send /newbot, then set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID.',
+      href: '/admin/dashboard',
+    },
+    {
       icon: IconChat,
-      name: 'WhatsApp notifications',
-      payoff: 'Confirms bookings for you, and tells you on your own phone when work comes in.',
-      state: whatsapp.outboundReady ? (hasOwnerAlerts ? 'live' : 'setup') : 'setup',
+      name: 'WhatsApp to customers',
+      payoff: 'Confirms bookings and tells people when their slot moves, without you typing it.',
+      state: whatsapp.outboundReady ? 'live' : 'setup',
       next: !whatsapp.outboundReady
         ? 'Add WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_ACCESS_TOKEN in Vercel to send messages.'
-        : !hasOwnerAlerts
-          ? 'Add OWNER_ALERT_WHATSAPP — your personal mobile, not the business number — to be told when a booking or enquiry arrives.'
-          : hasBookingTemplate
-            ? 'Sending confirmations and alerting you on new work.'
-            : 'Working, but only for customers who messaged in the last 24 hours. Register an approved template and set WHATSAPP_TEMPLATE_BOOKING_CONFIRMED to reach everyone.',
+        : hasBookingTemplate
+          ? 'Sending confirmations to customers.'
+          : 'Working, but only for customers who messaged in the last 24 hours. Register an approved template and set WHATSAPP_TEMPLATE_BOOKING_CONFIRMED to reach everyone.',
       href: '/admin/bookings',
     },
     {
@@ -380,15 +397,33 @@ export default async function SettingsPage() {
                   {whatsapp.outboundReady ? 'Connected' : 'Not connected'}
                 </StatusPill>
               </div>
+              <div className="rounded-xl border border-slate-100 bg-white p-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-bold text-slate-900">Alerts to your phone</p>
+                    <p className="mt-0.5 text-[11px] leading-4 text-slate-500">
+                      New bookings, website chats that leave a number, and a 9am briefing.
+                    </p>
+                  </div>
+                  <StatusPill tone={alertsConfigured ? 'success' : 'warning'}>
+                    {hasTelegram ? 'Telegram' : hasOwnerAlerts ? 'WhatsApp' : 'Off'}
+                  </StatusPill>
+                </div>
+                <div className="mt-3 border-t border-slate-100 pt-3">
+                  <AlertTester configured={alertsConfigured} />
+                </div>
+              </div>
+
               <div className="flex items-start justify-between gap-3 rounded-xl border border-slate-100 bg-white p-3">
                 <div className="min-w-0">
-                  <p className="text-[13px] font-bold text-slate-900">Alerts to your phone</p>
+                  <p className="text-[13px] font-bold text-slate-900">Morning briefing</p>
                   <p className="mt-0.5 text-[11px] leading-4 text-slate-500">
-                    Your personal mobile, so a booking at 9pm reaches you and not just the console.
+                    Runs at 9am IST. Needs <span className="font-mono">CRON_SECRET</span> so the schedule cannot be
+                    triggered by anyone who guesses the URL.
                   </p>
                 </div>
-                <StatusPill tone={hasOwnerAlerts ? 'success' : 'warning'}>
-                  {hasOwnerAlerts ? 'On' : 'Off'}
+                <StatusPill tone={hasCronSecret && alertsConfigured ? 'success' : 'warning'}>
+                  {hasCronSecret ? (alertsConfigured ? 'Scheduled' : 'No channel') : 'Not armed'}
                 </StatusPill>
               </div>
             </PanelBody>

@@ -168,34 +168,32 @@ export async function notifyBookingRescheduled(notice: BookingNotice): Promise<W
   })
 }
 
-/* --------------------------------------------------------------- owner alerts */
-
-export interface OwnerAlert {
-  /** One line the owner reads on their phone. */
-  headline: string
-  /** Who this is about, so the owner can act without opening the console. */
-  detail: string
-}
+/* --------------------------------------------------- owner alerts (one channel) */
 
 /**
- * Pings the owner's personal mobile.
+ * WhatsApp as an owner-alert *channel*.
  *
- * This is the piece that closes the loop. Until now a booking could arrive at
- * 9pm and sit unseen until the console was next opened; the whole console is
- * designed around answering within the hour, and nothing was telling anyone to
- * look.
+ * Deliberately not the entry point any more. Callers go through
+ * `notifyOwner()` in `@/lib/notify/owner`, which tries Telegram first and falls
+ * back to here — because Meta refuses a free-form message outside 24 hours of the
+ * recipient writing to you, so WhatsApp cannot reach the owner's own mobile until
+ * an approved template exists. Making this the only channel meant that until Meta
+ * finished a review, nothing reached anybody.
  *
- * Returns a skipped outcome when no owner number is configured, rather than
- * pretending to have sent something.
+ * Returns `reason: 'not_configured'` rather than a failure when no owner number is
+ * set, so the fan-out can tell "switched off" from "tried and could not".
  */
-export async function alertOwner(alert: OwnerAlert): Promise<WhatsAppSendOutcome> {
+export async function sendOwnerWhatsApp(alert: {
+  headline: string
+  detail: string
+}): Promise<WhatsAppSendOutcome> {
   const phone = ownerAlertNumber()
   if (!phone) {
     return {
       sent: false,
       messageId: null,
       reason: 'not_configured',
-      detail: 'OWNER_ALERT_WHATSAPP is not set, so owner alerts are switched off.',
+      detail: 'OWNER_ALERT_WHATSAPP is not set.',
     }
   }
 
