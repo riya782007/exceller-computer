@@ -1,0 +1,222 @@
+'use server'
+
+import { z } from 'zod'
+import { createAdminClient } from '@/lib/supabase/admin'
+import type { JobStatus, PaymentStatus, ServiceMode } from '@/types'
+
+/**
+ * The customer side of job tracking.
+ *
+ * Every function here takes a raw token and nothing else. The token *is* the
+ * credential — there is no session, because the customer has no account — so these are
+ * the only things a person with a tracking link can do, and they map one-to-one onto
+ * the token RPCs, which are the only functions granted to `anon` in migration 00021.
+ *
+ * No `requireRole` here, on purpose. Requiring a role would defeat the entire feature.
+ * Safety comes from the token being unguessable (244 bits) and from the RPC returning a
+ * curated, customer-safe subset rather than a table row.
+ */
+
+// A token is always exactly two hex UUIDs concatenated. Anything else is rejected
+// before it reaches the database, so a malformed guess never even hashes.
+const tokenSchema = z.string().trim().regex(/^[0-9a-f]{64}$/i)
+
+export type TrackError = 'not_found' | 'revoked' | 'expired' | 'invalid'
+
+export interface TrackedJob {
+  jobId: string
+  jobCardNumber: string
+  customerName: string | null
+  device: string | null
+  deviceType: string
+  reportedFault: string
+  diagnosis: string | null
+  status: JobStatus
+  serviceMode: ServiceMode | null
+  estimatedCost: number | null
+  /** Only present once the device is ready or delivered; withheld while it moves. */
+  finalCost: number | null
+  technicianName: string | null
+  receivedAt: string | null
+  diagnosedAt: string | null
+  quotedAt: string | null
+  approvedAt: string | null
+  repairStartedAt: string | null
+  readyAt: string | null
+  deliveredAt: string | null
+  cancelledAt: string | null
+  invoiceNumber: string | null
+  invoiceTotal: number | null
+  invoicePaid: number | null
+  invoiceBalance: number | null
+  paymentStatus: PaymentStatus | null
+  unreadFromStaff: number
+}
+
+export type TrackResult = { ok: true; job: TrackedJob } | { ok: false; error: TrackError }
+
+/**
+ * Resolves a tracking link to the customer-safe view of their repair.
+ *
+ * Returns a discriminated result rather than throwing, because the caller is a page
+ * that must render something honest for a revoked or expired link — "this link is no
+ * longer active" is a real answer, not an error to swallow.
+ */
+export async function getTrackedJob(token: string): Promise<TrackResult> {
+  const parsed = tokenSchema.safeParse(token)
+  if (!parsed.success) return { ok: false, error: 'invalid' }
+
+  try {
+    const { data, error } = await createAdminClient().rpc('resolve_job_by_token', { p_token: parsed.data })
+
+    if (error) {
+      console.error('[getTrackedJob] rpc failed:', error.message)
+      return { ok: false, error: 'not_found' }
+    }
+
+    const record = (data ?? {}) as Record<string, unknown>
+    if (record.ok !== true) {
+      const code = typeof record.error === 'string' ? record.error : 'not_found'
+      return { ok: false, error: normaliseError(code) }
+    }
+
+    return { ok: true, job: mapJob(record) }
+  } catch {
+    return { ok: false, error: 'not_found' }
+  }
+}
+
+export interface ThreadMessage {
+  id: string
+  sender: 'customer' | 'staff'
+  body: string
+  createdAt: string
+}
+
+export type ThreadResult = { ok: true; messages: ThreadMessage[] } | { ok: false; error: TrackError }
+
+/** The conversation, and marks the staff side read in the same call (the RPC is VOLATILE). */
+export async function getTrackedThread(token: string): Promise<ThreadResult> {
+  const parsed = tokenSchema.safeParse(token)
+  if (!parsed.success) return { ok: false, error: 'invalid' }
+
+  try {
+    const { data, error } = await createAdminClient().rpc('job_thread_by_token', { p_token: parsed.data })
+
+    if (error) {
+      console.error('[getTrackedThread] rpc failed:', error.message)
+      return { ok: false, error: 'not_found' }
+    }
+
+    const record = (data ?? {}) as Record<string, unknown>
+    if (record.ok !== true) {
+      return { ok: false, error: normaliseError(typeof record.error === 'string' ? record.error : 'not_found') }
+    }
+
+    const raw = Array.isArray(record.messages) ? record.messages : []
+    const messages: ThreadMessage[] = raw.map((row) => {
+      const m = row as Record<string, unknown>
+      return {
+        id: String(m.id),
+        sender: m.sender === 'customer' ? 'customer' : 'staff',
+        body: typeof m.body === 'string' ? m.body : '',
+        createdAt: String(m.created_at),
+      }
+    })
+
+    return { ok: true, messages }
+  } catch {
+    return { ok: false, error: 'not_found' }
+  }
+}
+
+const POST_ERRORS: Record<string, string> = {
+  empty: 'Type a message first.',
+  too_long: 'That message is too long. Please shorten it.',
+  not_found: 'This tracking link is no longer active.',
+  revoked: 'This tracking link has been turned off. Please call us instead.',
+  job_cancelled: 'This repair was cancelled, so messaging is closed. Please call us if you need anything.',
+  rate_limited: 'You have sent a lot of messages in a short time. Please wait a little, or call us.',
+}
+
+export type PostResult = { ok: true } | { ok: false; message: string }
+
+/** Sends a customer message. All failure codes are mapped to a customer-facing sentence. */
+export async function postTrackedMessage(token: string, body: string): Promise<PostResult> {
+  const parsedToken = tokenSchema.safeParse(token)
+  if (!parsedToken.success) return { ok: false, message: 'This tracking link is not valid.' }
+
+  const trimmed = (body ?? '').trim()
+  if (trimmed.length === 0) return { ok: false, message: POST_ERRORS.empty }
+  if (trimmed.length > 2000) return { ok: false, message: POST_ERRORS.too_long }
+
+  try {
+    const { data, error } = await createAdminClient().rpc('post_job_message_by_token', {
+      p_token: parsedToken.data,
+      p_body: trimmed,
+    })
+
+    if (error) {
+      console.error('[postTrackedMessage] rpc failed:', error.message)
+      return { ok: false, message: 'Could not send your message. Please try again.' }
+    }
+
+    const record = (data ?? {}) as Record<string, unknown>
+    if (record.ok !== true) {
+      const code = typeof record.error === 'string' ? record.error : ''
+      return { ok: false, message: POST_ERRORS[code] ?? 'Could not send your message. Please try again.' }
+    }
+
+    return { ok: true }
+  } catch {
+    return { ok: false, message: 'Could not send your message. Please try again.' }
+  }
+}
+
+/* -------------------------------------------------------------------- helpers */
+
+function normaliseError(code: string): TrackError {
+  if (code === 'revoked' || code === 'expired') return code
+  return 'not_found'
+}
+
+function numberOrNull(value: unknown): number | null {
+  if (value === null || value === undefined) return null
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+function stringOrNull(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null
+}
+
+function mapJob(record: Record<string, unknown>): TrackedJob {
+  return {
+    jobId: String(record.job_id),
+    jobCardNumber: String(record.job_card_number),
+    customerName: stringOrNull(record.customer_name),
+    device: stringOrNull(record.device),
+    deviceType: typeof record.device_type === 'string' ? record.device_type : 'device',
+    reportedFault: typeof record.reported_fault === 'string' ? record.reported_fault : '',
+    diagnosis: stringOrNull(record.diagnosis),
+    status: record.status as JobStatus,
+    serviceMode: (record.service_mode ?? null) as ServiceMode | null,
+    estimatedCost: numberOrNull(record.estimated_cost),
+    finalCost: numberOrNull(record.final_cost),
+    technicianName: stringOrNull(record.technician_name),
+    receivedAt: stringOrNull(record.received_at),
+    diagnosedAt: stringOrNull(record.diagnosed_at),
+    quotedAt: stringOrNull(record.quoted_at),
+    approvedAt: stringOrNull(record.approved_at),
+    repairStartedAt: stringOrNull(record.repair_started_at),
+    readyAt: stringOrNull(record.ready_at),
+    deliveredAt: stringOrNull(record.delivered_at),
+    cancelledAt: stringOrNull(record.cancelled_at),
+    invoiceNumber: stringOrNull(record.invoice_number),
+    invoiceTotal: numberOrNull(record.invoice_total),
+    invoicePaid: numberOrNull(record.invoice_paid),
+    invoiceBalance: numberOrNull(record.invoice_balance),
+    paymentStatus: (record.payment_status ?? null) as PaymentStatus | null,
+    unreadFromStaff: numberOrNull(record.unread_from_staff) ?? 0,
+  }
+}

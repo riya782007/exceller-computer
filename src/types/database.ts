@@ -43,6 +43,15 @@ export type GeoSourceValue = 'device_gps' | 'geocoded' | 'pincode_centroid' | 'm
  */
 export type UnitKindValue = 'in_house' | 'partner'
 
+/**
+ * Who wrote a job message. Migration 00021.
+ *
+ * TEXT with a CHECK, not an enum, consistent with `unit_kind` — `ALTER TYPE ... ADD
+ * VALUE` cannot run in the transaction that adds it. If an 'agent' sender is ever
+ * wanted, it is a one-line change.
+ */
+export type JobMessageSender = 'customer' | 'staff'
+
 export type JobStatus =
   | 'received'
   | 'diagnosed'
@@ -261,6 +270,15 @@ export interface Database {
           service_geo_source: GeoSourceValue | null
           /** Straight-line km from the workshop, maintained by trg_jobs_geo. */
           distance_km: number | null
+          /*
+           * Migration 00021 — customer tracking link.
+           *
+           * Only the hash is stored; the raw token is returned once at issue and can
+           * never be reproduced, so a database dump does not hand over live links.
+           */
+          track_token_hash: string | null
+          track_token_issued_at: string | null
+          track_token_revoked_at: string | null
           created_at: string
           updated_at: string
         }
@@ -275,6 +293,9 @@ export interface Database {
           service_latitude?: number | null
           service_longitude?: number | null
           service_geo_source?: GeoSourceValue | null
+          track_token_hash?: string | null
+          track_token_issued_at?: string | null
+          track_token_revoked_at?: string | null
           device_type: string
           device_brand: string
           device_model?: string | null
@@ -1121,6 +1142,41 @@ export interface Database {
         }
         Relationships: []
       }
+      // Migration 00021. RLS on with no policies: a thread quotes a customer and
+      // discusses their bill. Customer access is only ever through the token RPCs,
+      // which return a curated subset — never a table read.
+      job_messages: {
+        Row: {
+          id: string
+          job_id: string
+          sender: JobMessageSender
+          author_id: string | null
+          body: string
+          read_at: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          job_id: string
+          sender: JobMessageSender
+          author_id?: string | null
+          body: string
+          read_at?: string | null
+          created_at?: string
+        }
+        Update: {
+          read_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'job_messages_job_id_fkey'
+            columns: ['job_id']
+            isOneToOne: false
+            referencedRelation: 'repair_jobs'
+            referencedColumns: ['id']
+          }
+        ]
+      }
       // Migration 00018. RLS is enabled with no policies: bodies quote customer
       // names and amounts, so only service_role may read them.
       notifications: {
@@ -1200,6 +1256,44 @@ export interface Database {
     }
     Functions: {
       /* ------------------------------------------- field units, migration 00020 */
+
+      /* ---------------------------------------- job tracking, migration 00021 */
+
+      // Issues or rotates a tracking link. Returns the raw token exactly once; only
+      // its hash is stored, so a rotation makes every prior URL permanently dead.
+      issue_job_track_token: {
+        Args: { p_job_id: string }
+        Returns: Json
+      }
+      revoke_job_track_token: {
+        Args: { p_job_id: string }
+        Returns: Json
+      }
+      // Callable with the anon key: the token IS the credential. Returns a curated,
+      // customer-safe subset — never staff notes, never a technician's phone.
+      resolve_job_by_token: {
+        Args: { p_token: string }
+        Returns: Json
+      }
+      // VOLATILE: opening the thread marks the staff side read in the same call, so a
+      // closed tab cannot leave a read receipt un-sent.
+      job_thread_by_token: {
+        Args: { p_token: string }
+        Returns: Json
+      }
+      post_job_message_by_token: {
+        Args: { p_token: string; p_body: string }
+        Returns: Json
+      }
+      post_job_message_as_staff: {
+        Args: { p_job_id: string; p_author_id: string | null; p_body: string }
+        Returns: Json
+      }
+      // Retention: clears threads and links for long-cancelled jobs.
+      purge_stale_job_threads: {
+        Args: { p_days?: number }
+        Returns: number
+      }
 
       /*
        * Who could take this job, best first.

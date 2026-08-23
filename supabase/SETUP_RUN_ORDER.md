@@ -31,6 +31,7 @@ Open **Supabase Dashboard → SQL Editor → New query**. Copy and run these fil
 19. `supabase/migrations/20240101000018_live_notifications.sql`
 20. `supabase/migrations/20240101000019_geolocation.sql`
 21. `supabase/migrations/20240101000020_field_units.sql`
+22. `supabase/migrations/20240101000021_job_tracking.sql`
 
 Do **not** start at 00008. Do **not** run `SETUP_PART_A.sql` or `SETUP_PART_B.sql` during this baseline setup. Those are a later expanded CRM/RBAC architecture and require a separately reviewed migration plan.
 
@@ -53,7 +54,7 @@ The result must show `role = admin` and `is_active = true`.
 
 ## Verify the installation
 
-Run this after all 21 migrations:
+Run this after all 22 migrations:
 
 ```sql
 SELECT
@@ -319,6 +320,56 @@ SELECT
 
 **Every column must return `false`.** If any returns `true`, re-run the
 `REVOKE`/`GRANT` block at the end of `00012` before going live.
+
+### Confirm job tracking is installed, and the token boundary holds
+
+Migration `00021` — file `20240101000021_job_tracking.sql` — lets a customer follow a
+repair and message the shop through a secret link, with no account.
+
+```sql
+SELECT
+  to_regprocedure('public.resolve_job_by_token(text)')          IS NOT NULL AS has_resolve,
+  to_regprocedure('public.job_thread_by_token(text)')           IS NOT NULL AS has_thread,
+  to_regprocedure('public.post_job_message_by_token(text,text)') IS NOT NULL AS has_post,
+  to_regprocedure('public.issue_job_track_token(uuid)')          IS NOT NULL AS has_issue,
+  to_regclass('public.job_messages')                            IS NOT NULL AS has_messages;
+```
+
+All five must be `true`.
+
+The token functions are the *only* new functions a browser may call, because the token
+itself is the credential. The functions that must never be reachable — issuing a link,
+posting as staff — must all be `false`; the three customer-facing ones are intentionally
+granted to `anon`:
+
+```sql
+SELECT
+  -- Must be FALSE — staff-only.
+  has_function_privilege('anon', 'public.issue_job_track_token(uuid)', 'EXECUTE')            AS anon_issue,
+  has_function_privilege('anon', 'public.post_job_message_as_staff(uuid,uuid,text)', 'EXECUTE') AS anon_post_staff,
+  has_function_privilege('anon', 'public.job_token_hash(text)', 'EXECUTE')                   AS anon_hash,
+  -- Intentionally TRUE — the token is the credential, and each returns a curated subset.
+  has_function_privilege('anon', 'public.resolve_job_by_token(text)', 'EXECUTE')             AS anon_resolve,
+  has_function_privilege('anon', 'public.post_job_message_by_token(text,text)', 'EXECUTE')   AS anon_post_customer;
+```
+
+The first three **false**, the last two **true**. And confirm the raw token is never
+stored — only its hash:
+
+```sql
+SELECT job_card_number,
+       track_token_hash IS NOT NULL AS has_link,
+       length(track_token_hash) AS hash_len,   -- 64 (sha256 hex) when a link exists
+       track_token_revoked_at IS NOT NULL AS revoked
+FROM public.repair_jobs
+WHERE track_token_hash IS NOT NULL
+ORDER BY track_token_issued_at DESC NULLS LAST
+LIMIT 5;
+```
+
+To test end to end: open any job in the console, use **Customer chat → Create tracking
+link**, open the link in a private window, and confirm you see the repair timeline and
+can send a message that appears back in the console.
 
 ## Purge closed bookings on a schedule (DPDP)
 
