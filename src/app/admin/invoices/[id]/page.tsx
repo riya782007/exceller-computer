@@ -8,6 +8,8 @@ import { formatCurrency, formatDate, formatDateTime } from '@/lib/utils'
 import { IconReceipt } from '@/components/admin/icons'
 import { InvoiceActions } from './invoice-actions'
 import { PaymentPanel, type PaymentRow } from './payment-panel'
+import { GatewayPanel } from './gateway-panel'
+import { getInvoiceCollectionState, type InvoiceCollectionState } from '@/lib/actions/razorpay'
 import { buildUpiLink, upiConfig } from '@/lib/payments/upi'
 import { renderUpiQrSvg } from '@/lib/payments/qr'
 
@@ -140,6 +142,20 @@ export default async function InvoiceDetailPage({ params }: InvoiceDetailPagePro
   )
   const upiQrSvg = upiLink ? await renderUpiQrSvg(upiLink) : null
 
+  /*
+   * Razorpay availability and the last link raised for this invoice.
+   *
+   * Falls back to "not configured" rather than failing the page: an invoice must stay
+   * readable whether or not a gateway is connected, and the panel explains what is missing.
+   */
+  const collectionResult = await getInvoiceCollectionState(invoiceRow.id)
+  const collectionState: InvoiceCollectionState = collectionResult.success
+    ? collectionResult.data
+    : {
+        razorpay: { configured: false, webhookReady: false, testMode: false, estimatedFee: 0 },
+        latestOrder: null,
+      }
+
   const getPaymentStatusColor = (status: string): string => {
     switch (status) {
       case 'paid': return 'bg-green-100 text-green-800 border-green-200'
@@ -265,6 +281,17 @@ export default async function InvoiceDetailPage({ params }: InvoiceDetailPagePro
             upiLink={upiLink}
             upiQrSvg={upiQrSvg}
             upiVpa={upi?.vpa ?? null}
+          />
+
+          {/*
+            The paid-but-automatic alternative, deliberately below the free one. Both are
+            shown together so the fee is a visible choice rather than a default.
+          */}
+          <GatewayPanel
+            invoiceId={invoiceRow.id}
+            invoiceNumber={invoiceRow.invoice_number}
+            balance={balance}
+            state={collectionState}
           />
 
           {/* Notes */}

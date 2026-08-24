@@ -31,6 +31,9 @@ Open **Supabase Dashboard → SQL Editor → New query**. Copy and run these fil
 19. `supabase/migrations/20240101000018_live_notifications.sql`
 20. `supabase/migrations/20240101000019_geolocation.sql`
 21. `supabase/migrations/20240101000020_field_units.sql`
+22. `supabase/migrations/20240101000021_job_tracking.sql`
+23. `supabase/migrations/20240101000022_fix_service_location.sql`
+24. `supabase/migrations/20240101000023_razorpay_payments.sql`
 
 Do **not** start at 00008. Do **not** run `SETUP_PART_A.sql` or `SETUP_PART_B.sql` during this baseline setup. Those are a later expanded CRM/RBAC architecture and require a separately reviewed migration plan.
 
@@ -53,7 +56,7 @@ The result must show `role = admin` and `is_active = true`.
 
 ## Verify the installation
 
-Run this after all 21 migrations:
+Run this after all 24 migrations:
 
 ```sql
 SELECT
@@ -319,6 +322,175 @@ SELECT
 
 **Every column must return `false`.** If any returns `true`, re-run the
 `REVOKE`/`GRANT` block at the end of `00012` before going live.
+
+### Confirm job tracking is installed, and the token boundary holds
+
+Migration `00021` — file `20240101000021_job_tracking.sql` — lets a customer follow a
+repair and message the shop through a secret link, with no account.
+
+```sql
+SELECT
+  to_regprocedure('public.resolve_job_by_token(text)')          IS NOT NULL AS has_resolve,
+  to_regprocedure('public.job_thread_by_token(text)')           IS NOT NULL AS has_thread,
+  to_regprocedure('public.post_job_message_by_token(text,text)') IS NOT NULL AS has_post,
+  to_regprocedure('public.issue_job_track_token(uuid)')          IS NOT NULL AS has_issue,
+  to_regclass('public.job_messages')                            IS NOT NULL AS has_messages;
+```
+
+All five must be `true`.
+
+The token functions are the *only* new functions a browser may call, because the token
+itself is the credential. The functions that must never be reachable — issuing a link,
+posting as staff — must all be `false`; the three customer-facing ones are intentionally
+granted to `anon`:
+
+```sql
+SELECT
+  -- Must be FALSE — staff-only.
+  has_function_privilege('anon', 'public.issue_job_track_token(uuid)', 'EXECUTE')            AS anon_issue,
+  has_function_privilege('anon', 'public.post_job_message_as_staff(uuid,uuid,text)', 'EXECUTE') AS anon_post_staff,
+  has_function_privilege('anon', 'public.job_token_hash(text)', 'EXECUTE')                   AS anon_hash,
+  -- Intentionally TRUE — the token is the credential, and each returns a curated subset.
+  has_function_privilege('anon', 'public.resolve_job_by_token(text)', 'EXECUTE')             AS anon_resolve,
+  has_function_privilege('anon', 'public.post_job_message_by_token(text,text)', 'EXECUTE')   AS anon_post_customer;
+```
+
+The first three **false**, the last two **true**. And confirm the raw token is never
+stored — only its hash:
+
+```sql
+SELECT job_card_number,
+       track_token_hash IS NOT NULL AS has_link,
+       length(track_token_hash) AS hash_len,   -- 64 (sha256 hex) when a link exists
+       track_token_revoked_at IS NOT NULL AS revoked
+FROM public.repair_jobs
+WHERE track_token_hash IS NOT NULL
+ORDER BY track_token_issued_at DESC NULLS LAST
+LIMIT 5;
+```
+
+To test end to end: open any job in the console, use **Customer chat → Create tracking
+link**, open the link in a private window, and confirm you see the repair timeline and
+can send a message that appears back in the console.
+
+### Confirm the coverage-check repair (migration 00022) — run this even on an existing install
+
+Migration `00019` shipped `resolve_service_location()` using a PL/pgSQL `RECORD`
+variable with no "no rows" guard. When `SELECT ... INTO` returns no rows a `RECORD` is
+left **unassigned**, and any field reference then raises
+`record "v_area" is not assigned yet`.
+
+`service_pincodes` holds six areas around Dwarka Mor, so **any visitor typing a pincode
+outside those six hit a database error** instead of the intended answer — and the
+intended answer was already written correctly (`'serviced', v_area.pincode IS NOT NULL`).
+The "we do not cover that for doorstep, but you can still walk in" path, which is what
+keeps an out-of-range customer, was unreachable.
+
+Migration `00022` replaces the function with scalar variables, which are simply set to
+NULL when no row matches. Same signature, same return shape, same grants.
+
+Running `00022` prints its own proof. Confirm the last three columns:
+
+```sql
+SELECT
+  (public.resolve_service_location('110059') ->> 'serviced')::BOOLEAN AS served_area_ok,
+  (public.resolve_service_location('110001') ->> 'ok')::BOOLEAN       AS unserved_no_longer_raises,
+  (public.resolve_service_location('110001') ->> 'serviced')::BOOLEAN AS unserved_reports_false,
+  public.resolve_service_location('110001') ->> 'area_name'           AS unserved_area_name_is_null;
+```
+
+Expected: `true`, `true`, `false`, `NULL`. Before the repair, the second query raised
+instead of returning a row at all.
+
+Then confirm it end to end on the site: open `/book`, choose pickup or on-site, and type
+a pincode you do not serve — for example `110001`. It must say the area is not covered
+for doorstep while still offering a walk-in, not show an error.
+
+**If you are checking for this bug class elsewhere**, the rule is: a `RECORD` variable is
+only safe when the `SELECT ... INTO` that fills it is immediately followed by
+`IF NOT FOUND THEN RETURN`. `assign_job_to_unit` and `resolve_job_by_token` both do this
+and are correct; scalar targets never have the problem.
+
+### Confirm Razorpay collection (migration 00023)
+
+```sql
+SELECT
+  to_regclass('public.payment_orders')                                        IS NOT NULL AS has_orders,
+  to_regprocedure('public.settle_payment_order(text,text,bigint,text)')       IS NOT NULL AS has_settle,
+  to_regprocedure('public.close_payment_order(text,text)')                    IS NOT NULL AS has_close,
+  to_regprocedure('public.payment_link_by_token(text)')                       IS NOT NULL AS has_token_link,
+  EXISTS (SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'payments'
+            AND column_name = 'gateway_payment_id')                                       AS has_gateway_id;
+```
+
+All five must be `true`.
+
+**The constraint that matters most** is the unique index on `payments.gateway_payment_id`.
+It is what makes a replayed Razorpay webhook physically unable to credit the same payment
+twice — a guarantee enforced by the database rather than by application flow:
+
+```sql
+SELECT conname, contype
+FROM pg_constraint
+WHERE conrelid = 'public.payments'::regclass
+  AND conname = 'payments_gateway_payment_id_key';
+```
+
+One row, `contype = 'u'`.
+
+Then the privilege boundary. Only the customer-facing token function may be reachable
+from a browser; settling and closing payments must not be:
+
+```sql
+SELECT
+  -- Must be FALSE.
+  has_function_privilege('anon', 'public.settle_payment_order(text,text,bigint,text)', 'EXECUTE') AS anon_settle,
+  has_function_privilege('anon', 'public.close_payment_order(text,text)', 'EXECUTE')              AS anon_close,
+  has_function_privilege('anon', 'public.latest_payment_order(uuid)', 'EXECUTE')                  AS anon_latest,
+  -- Intentionally TRUE — the tracking token is the credential, and it returns only a URL and an amount.
+  has_function_privilege('anon', 'public.payment_link_by_token(text)', 'EXECUTE')                 AS anon_token_link;
+```
+
+First three **false**, last one **true**.
+
+## Razorpay keys and the webhook
+
+Three environment variables, all server-side. None is `NEXT_PUBLIC_`.
+
+| Variable | Where it comes from |
+|---|---|
+| `RAZORPAY_KEY_ID` | Razorpay Dashboard → Account & Settings → API Keys |
+| `RAZORPAY_KEY_SECRET` | Shown once when the key is generated |
+| `RAZORPAY_WEBHOOK_SECRET` | Razorpay Dashboard → Settings → Webhooks — **the secret you type on the webhook, not the API key secret** |
+
+Mixing up the last two is the most common Razorpay integration mistake, and the symptom is
+that every webhook is rejected with a 401 while the keys themselves work fine.
+
+**Add the webhook** at Razorpay → Settings → Webhooks:
+
+- URL: `https://<your-domain>/api/webhooks/razorpay`
+- Active events: `payment_link.paid`, `payment_link.cancelled`, `payment_link.expired`
+
+Until `RAZORPAY_WEBHOOK_SECRET` is set, the console **refuses to create payment links at
+all**. That is deliberate: a link without a verified webhook takes real money and leaves
+the invoice saying unpaid, so the customer gets chased for a bill they already settled.
+No link is better than that one.
+
+A key id beginning `rzp_test` is a test key. The invoice panel says so out loud, because a
+shop unknowingly running on test keys has been sending links that take no money — and the
+only symptom is that nobody ever pays, which looks exactly like customers ignoring them.
+
+### What this costs, and why UPI stays
+
+Razorpay's platform fee is roughly 2% plus 18% GST on that fee, so about **2.36%
+effective** — and that applies to UPI as well. The zero-MDR mandate covers the *bank
+network*, not a gateway's platform fee, so "UPI through Razorpay" is not free.
+
+The zero-fee UPI intent link from migration 00015 therefore stays, and both appear on the
+invoice with the fee shown before you choose. For a customer at the counter, UPI at 0% is
+simply better. For an ₹18,000 motherboard job where EMI closes the sale, or a customer who
+is not in the shop, ~₹425 of fee buys a collection that reconciles itself.
 
 ## Purge closed bookings on a schedule (DPDP)
 

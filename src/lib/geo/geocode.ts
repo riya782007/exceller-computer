@@ -74,11 +74,27 @@ export async function geocodeAddress(
     .maybeSingle()
 
   if (cached) {
-    // Fire and forget; a failed statistics update must not affect the answer.
-    void supabase
+    /*
+     * Awaited rather than fired and forgotten.
+     *
+     * A serverless function is frozen when it returns, so an un-awaited write lands or
+     * not depending on timing — the worst of both worlds. The cost here is one extra
+     * round trip on a cache hit for an UPDATE by primary key, which is the cheapest
+     * write this database can do; `last_used_at` is what a future prune of this
+     * ever-growing table will need, so it is worth keeping honest.
+     *
+     * The error is logged and ignored: a statistics failure must not change the answer.
+     * That was always the intent — "ignore the error" and "do not wait for it" are
+     * different decisions, and only the first one was wanted.
+     */
+    const { error: statsError } = await supabase
       .from('geocode_cache')
       .update({ hit_count: (cached.hit_count ?? 0) + 1, last_used_at: new Date().toISOString() })
       .eq('query_key', key)
+
+    if (statsError) {
+      console.error('[geocodeAddress] cache stats update failed:', statsError.message)
+    }
 
     // A cached miss is a real answer. Re-querying it would waste somebody's donated
     // server capacity to learn the same thing again.

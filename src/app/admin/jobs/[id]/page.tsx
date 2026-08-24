@@ -9,7 +9,9 @@ import { getStatusColor, getStatusLabel } from '@/lib/utils/job-status'
 import { JobWorkspace } from './job-workspace'
 import { PartsPanel, type FittedPart, type StockOption } from './parts-panel'
 import { DispatchPanel } from './dispatch-panel'
+import { CustomerChatPanel } from './customer-chat-panel'
 import type { JobLocation } from '@/lib/actions/field-units'
+import { getStaffThread } from '@/lib/actions/job-tracking'
 
 type JobDetail = Pick<
   Database['public']['Tables']['repair_jobs']['Row'],
@@ -137,6 +139,17 @@ export default async function RepairJobPage({ params }: { params: Promise<{ id: 
 
   const partsRevenue = fitted.reduce((sum, part) => sum + part.quantity * part.unitPrice, 0)
 
+  /*
+   * The customer conversation. Read here so opening the job card also marks the
+   * customer's messages read — a technician who is looking at the thread has, by
+   * definition, seen it. Tolerates migration 00021 being unrun: the panel then shows
+   * which file to run rather than the whole page failing.
+   */
+  const threadResult = await getStaffThread(id)
+  const thread = threadResult.success
+    ? threadResult.data
+    : { messages: [], unreadFromCustomer: 0, hasLiveLink: false, linkRevoked: false, needsMigration: false }
+
   return (
     <div className="mx-auto max-w-7xl">
       <div className="mb-7 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -152,6 +165,20 @@ export default async function RepairJobPage({ params }: { params: Promise<{ id: 
             takes a job is a decision, and the aside is reference material.
           */}
           <DispatchPanel jobId={job.id} currentUnitName={job.technician?.full_name ?? null} initialLocation={jobLocation} />
+          {/*
+            Customer chat last in the main column: it is a running conversation, read
+            top-to-bottom, and belongs below the operational panels rather than in the
+            reference aside.
+          */}
+          <CustomerChatPanel
+            jobId={job.id}
+            customerName={job.customer?.full_name ?? null}
+            customerPhone={job.customer?.phone ?? null}
+            initialMessages={thread.messages}
+            initialHasLiveLink={thread.hasLiveLink}
+            initialLinkRevoked={thread.linkRevoked}
+            needsMigration={thread.needsMigration === true}
+          />
         </div>
         <aside className="space-y-6"><section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"><h2 className="text-sm font-bold uppercase tracking-wider text-slate-500">Device intake</h2><dl className="mt-5 space-y-4 text-sm"><div><dt className="text-slate-500">Device</dt><dd className="mt-1 font-semibold text-slate-950">{job.device_type} · {job.device_brand} {job.device_model || ''}</dd></div><div><dt className="text-slate-500">Serial / tag</dt><dd className="mt-1 font-mono text-slate-800">{job.serial_number || 'Not recorded'}</dd></div><div><dt className="text-slate-500">Reported fault</dt><dd className="mt-1 whitespace-pre-wrap leading-6 text-slate-800">{job.reported_fault}</dd></div><div><dt className="text-slate-500">Assigned technician</dt><dd className="mt-1 font-semibold text-slate-800">{job.technician?.full_name || 'Unassigned'}</dd></div></dl></section><section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"><h2 className="text-sm font-bold uppercase tracking-wider text-slate-500">Customer</h2>{job.customer ? <div className="mt-5 space-y-2 text-sm"><p className="font-bold text-slate-950">{job.customer.full_name}</p>{job.customer.phone && <a href={`tel:${job.customer.phone}`} className="block font-semibold text-brand-700 hover:text-brand-900">{job.customer.phone}</a>}{job.customer.email && <a href={`mailto:${job.customer.email}`} className="block text-slate-700 hover:text-brand-700">{job.customer.email}</a>}{job.customer.address && <p className="pt-2 leading-6 text-slate-600">{job.customer.address}</p>}</div> : <p className="mt-5 text-sm text-slate-500">Customer details are unavailable.</p>}</section><section className="rounded-2xl border border-slate-200 bg-slate-950 p-6 text-white"><p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-400">Financial snapshot</p><div className="mt-4 grid grid-cols-2 gap-4"><div><p className="text-xs text-slate-400">Estimate</p><p className="mt-1 text-lg font-black">{job.estimated_cost === null ? '—' : formatCurrency(job.estimated_cost)}</p></div><div><p className="text-xs text-slate-400">Final cost</p><p className="mt-1 text-lg font-black">{job.final_cost === null ? '—' : formatCurrency(job.final_cost)}</p></div></div>{partsRevenue > 0 ? <div className="mt-4 border-t border-white/10 pt-3"><p className="text-xs text-slate-400">Parts fitted</p><p className="mt-1 text-sm font-bold">{formatCurrency(partsRevenue)}</p>{/* Flagged when the final cost does not cover the parts, which usually means the final cost has not been updated since fitting them. */}{job.final_cost !== null && job.final_cost < partsRevenue ? <p className="mt-1 text-[11px] leading-4 text-amber-300">Final cost is below the parts total — check it before invoicing.</p> : null}</div> : null}</section></aside>
       </div>

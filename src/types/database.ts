@@ -43,6 +43,25 @@ export type GeoSourceValue = 'device_gps' | 'geocoded' | 'pincode_centroid' | 'm
  */
 export type UnitKindValue = 'in_house' | 'partner'
 
+/**
+ * Who wrote a job message. Migration 00021.
+ *
+ * TEXT with a CHECK, not an enum, consistent with `unit_kind` — `ALTER TYPE ... ADD
+ * VALUE` cannot run in the transaction that adds it. If an 'agent' sender is ever
+ * wanted, it is a one-line change.
+ */
+export type JobMessageSender = 'customer' | 'staff'
+
+/**
+ * Lifecycle of a Razorpay payment link. Migration 00023.
+ *
+ * `created` is the only state a customer can pay from, which is why the tracking page
+ * looks for exactly that. Once `paid`, nothing may move it back — Razorpay can send an
+ * expiry notice for a link paid at the last moment, and letting that win would make
+ * collected money look uncollected.
+ */
+export type PaymentOrderStatus = 'created' | 'paid' | 'cancelled' | 'expired'
+
 export type JobStatus =
   | 'received'
   | 'diagnosed'
@@ -261,6 +280,15 @@ export interface Database {
           service_geo_source: GeoSourceValue | null
           /** Straight-line km from the workshop, maintained by trg_jobs_geo. */
           distance_km: number | null
+          /*
+           * Migration 00021 — customer tracking link.
+           *
+           * Only the hash is stored; the raw token is returned once at issue and can
+           * never be reproduced, so a database dump does not hand over live links.
+           */
+          track_token_hash: string | null
+          track_token_issued_at: string | null
+          track_token_revoked_at: string | null
           created_at: string
           updated_at: string
         }
@@ -275,6 +303,9 @@ export interface Database {
           service_latitude?: number | null
           service_longitude?: number | null
           service_geo_source?: GeoSourceValue | null
+          track_token_hash?: string | null
+          track_token_issued_at?: string | null
+          track_token_revoked_at?: string | null
           device_type: string
           device_brand: string
           device_model?: string | null
@@ -754,9 +785,17 @@ export interface Database {
           received_by: string | null
           received_at: string
           notes: string | null
+          /*
+           * Migration 00023. The gateway's own payment id, UNIQUE and nullable.
+           *
+           * This is what makes double-crediting a replayed Razorpay webhook impossible
+           * at the database level rather than merely unlikely at the application level.
+           * Null for cash, cheque and UPI-intent payments, which have no gateway id.
+           */
+          gateway_payment_id: string | null
         }
-        // Rows are written through record_invoice_payment() so the invoice status
-        // is recomputed in the same transaction. Listed for completeness.
+        // Rows are written through record_invoice_payment() or settle_payment_order() so
+        // the invoice status is recomputed in the same transaction. Listed for completeness.
         Insert: {
           id?: string
           invoice_id?: string | null
@@ -768,6 +807,7 @@ export interface Database {
           received_by?: string | null
           received_at?: string
           notes?: string | null
+          gateway_payment_id?: string | null
         }
         Update: {
           reference?: string | null
@@ -1089,6 +1129,71 @@ export interface Database {
           }
         ]
       }
+      /*
+       * Migration 00023. One row per Razorpay payment link.
+       *
+       * RLS on with no policies: `short_url` is a live instruction to pay a real amount,
+       * and the row ties it to a customer's job. Reached only through a function that has
+       * established who is asking, or through the job's tracking token.
+       */
+      payment_orders: {
+        Row: {
+          id: string
+          invoice_id: string
+          job_id: string | null
+          /** Razorpay's payment link id, e.g. plink_ABC123. Unique. */
+          gateway_link_id: string
+          short_url: string
+          /** Paise, as an integer. Money never passes through a float. */
+          amount_paise: number
+          status: PaymentOrderStatus
+          /** The exact Razorpay method string — wider than our payment_method enum. */
+          gateway_method: string | null
+          gateway_payment_id: string | null
+          created_by: string | null
+          created_at: string
+          paid_at: string | null
+          closed_at: string | null
+        }
+        Insert: {
+          id?: string
+          invoice_id: string
+          job_id?: string | null
+          gateway_link_id: string
+          short_url: string
+          amount_paise: number
+          status?: PaymentOrderStatus
+          gateway_method?: string | null
+          gateway_payment_id?: string | null
+          created_by?: string | null
+          created_at?: string
+          paid_at?: string | null
+          closed_at?: string | null
+        }
+        Update: {
+          status?: PaymentOrderStatus
+          gateway_method?: string | null
+          gateway_payment_id?: string | null
+          paid_at?: string | null
+          closed_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'payment_orders_invoice_id_fkey'
+            columns: ['invoice_id']
+            isOneToOne: false
+            referencedRelation: 'invoices'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'payment_orders_job_id_fkey'
+            columns: ['job_id']
+            isOneToOne: false
+            referencedRelation: 'repair_jobs'
+            referencedColumns: ['id']
+          }
+        ]
+      }
       // Migration 00019. RLS on with no policies: a row maps a customer's street
       // address to coordinates. `found: false` records a genuine miss so the same
       // dead address is not looked up again on a free, donated service.
@@ -1120,6 +1225,41 @@ export interface Database {
           last_used_at?: string
         }
         Relationships: []
+      }
+      // Migration 00021. RLS on with no policies: a thread quotes a customer and
+      // discusses their bill. Customer access is only ever through the token RPCs,
+      // which return a curated subset — never a table read.
+      job_messages: {
+        Row: {
+          id: string
+          job_id: string
+          sender: JobMessageSender
+          author_id: string | null
+          body: string
+          read_at: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          job_id: string
+          sender: JobMessageSender
+          author_id?: string | null
+          body: string
+          read_at?: string | null
+          created_at?: string
+        }
+        Update: {
+          read_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'job_messages_job_id_fkey'
+            columns: ['job_id']
+            isOneToOne: false
+            referencedRelation: 'repair_jobs'
+            referencedColumns: ['id']
+          }
+        ]
       }
       // Migration 00018. RLS is enabled with no policies: bodies quote customer
       // names and amounts, so only service_role may read them.
@@ -1199,7 +1339,93 @@ export interface Database {
       [_ in never]: never
     }
     Functions: {
+      /* -------------------------------------------- Razorpay, migration 00023 */
+
+      /*
+       * Credits a gateway payment against its invoice, exactly once.
+       *
+       * Returns `{ok, duplicate}` — `duplicate: true` means an earlier delivery of the
+       * same webhook already credited it, which is a success, not a failure. Amount is in
+       * paise because that is what Razorpay speaks; the conversion to rupees happens once,
+       * in SQL, as exact NUMERIC division.
+       */
+      settle_payment_order: {
+        Args: {
+          p_gateway_link_id: string
+          p_gateway_payment_id: string
+          p_amount_paise: number
+          p_gateway_method?: string | null
+        }
+        Returns: Json
+      }
+      // Marks a link cancelled or expired. Never touches one already paid.
+      close_payment_order: {
+        Args: { p_gateway_link_id: string; p_status: 'cancelled' | 'expired' }
+        Returns: Json
+      }
+      /*
+       * The live pay link for a job, reachable with a tracking token.
+       *
+       * Granted to anon because the token is the credential, exactly as in 00021. Returns
+       * only a URL and an amount — never an invoice id, never another job.
+       */
+      payment_link_by_token: {
+        Args: { p_token: string }
+        Returns: Json
+      }
+      latest_payment_order: {
+        Args: { p_invoice_id: string }
+        Returns: Array<{
+          order_id: string
+          gateway_link_id: string
+          short_url: string
+          amount: number
+          status: PaymentOrderStatus
+          gateway_method: string | null
+          created_at: string
+          paid_at: string | null
+        }>
+      }
+
       /* ------------------------------------------- field units, migration 00020 */
+
+      /* ---------------------------------------- job tracking, migration 00021 */
+
+      // Issues or rotates a tracking link. Returns the raw token exactly once; only
+      // its hash is stored, so a rotation makes every prior URL permanently dead.
+      issue_job_track_token: {
+        Args: { p_job_id: string }
+        Returns: Json
+      }
+      revoke_job_track_token: {
+        Args: { p_job_id: string }
+        Returns: Json
+      }
+      // Callable with the anon key: the token IS the credential. Returns a curated,
+      // customer-safe subset — never staff notes, never a technician's phone.
+      resolve_job_by_token: {
+        Args: { p_token: string }
+        Returns: Json
+      }
+      // VOLATILE: opening the thread marks the staff side read in the same call, so a
+      // closed tab cannot leave a read receipt un-sent.
+      job_thread_by_token: {
+        Args: { p_token: string }
+        Returns: Json
+      }
+      post_job_message_by_token: {
+        Args: { p_token: string; p_body: string }
+        Returns: Json
+      }
+      post_job_message_as_staff: {
+        Args: { p_job_id: string; p_author_id: string | null; p_body: string }
+        Returns: Json
+      }
+      // Retention: clears threads and links for long-cancelled jobs.
+      purge_stale_job_threads: {
+        Args: { p_days?: number }
+        Returns: number
+      }
 
       /*
        * Who could take this job, best first.
