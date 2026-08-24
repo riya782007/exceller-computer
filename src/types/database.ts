@@ -289,6 +289,8 @@ export interface Database {
           track_token_hash: string | null
           track_token_issued_at: string | null
           track_token_revoked_at: string | null
+          /** Migration 00024. Live GPS is visible to the customer only while this is in the future. */
+          location_share_until: string | null
           created_at: string
           updated_at: string
         }
@@ -306,6 +308,7 @@ export interface Database {
           track_token_hash?: string | null
           track_token_issued_at?: string | null
           track_token_revoked_at?: string | null
+          location_share_until?: string | null
           device_type: string
           device_brand: string
           device_model?: string | null
@@ -348,6 +351,7 @@ export interface Database {
           delivered_at?: string | null
           cancelled_at?: string | null
           notes?: string | null
+          location_share_until?: string | null
           updated_at?: string
         }
         Relationships: [
@@ -1226,6 +1230,40 @@ export interface Database {
         }
         Relationships: []
       }
+      // Migration 00024. Technician GPS pings. Customer access is only through
+      // location_by_token, which returns one current point while sharing is live.
+      job_location_pings: {
+        Row: {
+          id: string
+          job_id: string
+          latitude: number
+          longitude: number
+          accuracy_metres: number | null
+          recorded_by: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          job_id: string
+          latitude: number
+          longitude: number
+          accuracy_metres?: number | null
+          recorded_by?: string | null
+          created_at?: string
+        }
+        Update: {
+          accuracy_metres?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'job_location_pings_job_id_fkey'
+            columns: ['job_id']
+            isOneToOne: false
+            referencedRelation: 'repair_jobs'
+            referencedColumns: ['id']
+          }
+        ]
+      }
       // Migration 00021. RLS on with no policies: a thread quotes a customer and
       // discusses their bill. Customer access is only ever through the token RPCs,
       // which return a curated subset — never a table read.
@@ -1370,6 +1408,28 @@ export interface Database {
        * only a URL and an amount — never an invoice id, never another job.
        */
       payment_link_by_token: {
+        Args: { p_token: string }
+        Returns: Json
+      }
+      ping_job_location: {
+        Args: {
+          p_job_id: string
+          p_latitude: number
+          p_longitude: number
+          p_accuracy_metres?: number | null
+          p_recorded_by?: string | null
+        }
+        Returns: Json
+      }
+      stop_job_location_share: {
+        Args: { p_job_id: string }
+        Returns: Json
+      }
+      location_by_token: {
+        Args: { p_token: string }
+        Returns: Json
+      }
+      request_callback_by_token: {
         Args: { p_token: string }
         Returns: Json
       }

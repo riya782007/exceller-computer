@@ -53,7 +53,7 @@ export function GatewayPanel({ invoiceId, invoiceNumber, balance, state }: Gatew
 
   if (needsMigration) {
     return (
-      <Shell>
+      <Shell invoiceNumber={invoiceNumber}>
         <Notice tone="warning">
           Payment links are not installed yet. Run{' '}
           <span className="font-mono">supabase/migrations/20240101000023_razorpay_payments.sql</span> in the Supabase SQL
@@ -65,7 +65,7 @@ export function GatewayPanel({ invoiceId, invoiceNumber, balance, state }: Gatew
 
   if (!razorpay.configured) {
     return (
-      <Shell>
+      <Shell invoiceNumber={invoiceNumber}>
         <Notice tone="info">
           Razorpay is not connected, so collection here is by UPI at no fee (panel above) or cash recorded by hand. To
           enable cards, netbanking and EMI — and have invoices mark themselves paid — add{' '}
@@ -83,7 +83,7 @@ export function GatewayPanel({ invoiceId, invoiceNumber, balance, state }: Gatew
    */
   if (!razorpay.webhookReady) {
     return (
-      <Shell>
+      <Shell invoiceNumber={invoiceNumber}>
         <Notice tone="danger">
           <span className="font-bold">Links are disabled until the webhook is set up.</span>{' '}
           <span className="font-mono">RAZORPAY_WEBHOOK_SECRET</span> is missing, so a payment would be taken and this
@@ -144,7 +144,7 @@ export function GatewayPanel({ invoiceId, invoiceNumber, balance, state }: Gatew
   const settled = latestOrder && latestOrder.status === 'paid' ? latestOrder : null
 
   return (
-    <Shell>
+    <Shell invoiceNumber={invoiceNumber}>
       {razorpay.testMode ? (
         <Notice tone="warning">
           <span className="font-bold">Test keys are in use.</span> Links will open and appear to work, but no real money
@@ -310,7 +310,7 @@ export function GatewayPanel({ invoiceId, invoiceNumber, balance, state }: Gatew
 
 /* -------------------------------------------------------------------- chrome */
 
-function Shell({ children }: { children: React.ReactNode }) {
+function Shell({ invoiceNumber, children }: { invoiceNumber: string; children: React.ReactNode }) {
   return (
     <section className="rounded-lg border bg-white p-6 shadow-sm">
       <div className="flex items-start gap-2.5">
@@ -318,7 +318,7 @@ function Shell({ children }: { children: React.ReactNode }) {
         <div className="min-w-0">
           <h3 className="text-sm font-semibold text-gray-900">Collect online (Razorpay)</h3>
           <p className="mt-0.5 text-xs leading-5 text-slate-500">
-            Cards, netbanking, EMI and UPI on a hosted page. Marks the invoice paid by itself.
+            Invoice {invoiceNumber}. Cards, netbanking, EMI and UPI on a hosted page. Marks the invoice paid by itself.
           </p>
         </div>
       </div>
