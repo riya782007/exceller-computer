@@ -34,6 +34,7 @@ Open **Supabase Dashboard → SQL Editor → New query**. Copy and run these fil
 22. `supabase/migrations/20240101000021_job_tracking.sql`
 23. `supabase/migrations/20240101000022_fix_service_location.sql`
 24. `supabase/migrations/20240101000023_razorpay_payments.sql`
+25. `supabase/migrations/20240101000024_live_location.sql`
 
 Do **not** start at 00008. Do **not** run `SETUP_PART_A.sql` or `SETUP_PART_B.sql` during this baseline setup. Those are a later expanded CRM/RBAC architecture and require a separately reviewed migration plan.
 
@@ -56,7 +57,7 @@ The result must show `role = admin` and `is_active = true`.
 
 ## Verify the installation
 
-Run this after all 24 migrations:
+Run this after all 25 migrations:
 
 ```sql
 SELECT
@@ -75,7 +76,9 @@ SELECT
   to_regclass('public.service_pincodes') AS service_pincodes,
   to_regclass('public.agent_conversations') AS agent_conversations,
   to_regclass('public.agent_messages') AS agent_messages,
-  to_regclass('public.payments') AS payments;
+  to_regclass('public.payments') AS payments,
+  to_regclass('public.payment_orders') AS payment_orders,
+  to_regclass('public.job_location_pings') AS job_location_pings;
 ```
 
 Every column must return the matching table name, not `NULL`.
@@ -491,6 +494,36 @@ The zero-fee UPI intent link from migration 00015 therefore stays, and both appe
 invoice with the fee shown before you choose. For a customer at the counter, UPI at 0% is
 simply better. For an ₹18,000 motherboard job where EMI closes the sale, or a customer who
 is not in the shop, ~₹425 of fee buys a collection that reconciles itself.
+
+### Confirm live GPS and callback (migration 00024)
+
+```sql
+SELECT
+  to_regclass('public.job_location_pings') IS NOT NULL AS has_pings,
+  EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'repair_jobs'
+      AND column_name = 'location_share_until'
+  ) AS has_share_window,
+  to_regprocedure('public.ping_job_location(uuid,numeric,numeric,integer,uuid)') IS NOT NULL AS has_ping,
+  to_regprocedure('public.location_by_token(text)') IS NOT NULL AS has_token_location,
+  to_regprocedure('public.request_callback_by_token(text)') IS NOT NULL AS has_callback;
+```
+
+All five must be `true`.
+
+Then the privilege boundary. The customer-facing functions may be reachable from a
+browser; writing a ping must not be:
+
+```sql
+SELECT
+  has_function_privilege('anon', 'public.ping_job_location(uuid,numeric,numeric,integer,uuid)', 'EXECUTE') AS anon_ping,
+  has_function_privilege('anon', 'public.stop_job_location_share(uuid)', 'EXECUTE') AS anon_stop,
+  has_function_privilege('anon', 'public.location_by_token(text)', 'EXECUTE') AS anon_location,
+  has_function_privilege('anon', 'public.request_callback_by_token(text)', 'EXECUTE') AS anon_callback;
+```
+
+First two **false**, last two **true**.
 
 ## Purge closed bookings on a schedule (DPDP)
 

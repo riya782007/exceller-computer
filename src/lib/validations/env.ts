@@ -25,6 +25,11 @@ const serverEnvSchema = z.object({
   ADMIN_ACCESS_CODE: z.string().min(1).optional(),
   ADMIN_SESSION_SECRET: z.string().min(8).optional(),
 
+  // Razorpay payment links. All three required before the console will create a link.
+  RAZORPAY_KEY_ID: z.string().min(1).optional(),
+  RAZORPAY_KEY_SECRET: z.string().min(1).optional(),
+  RAZORPAY_WEBHOOK_SECRET: z.string().min(1).optional(),
+
   // Owner alerts. Telegram is the primary channel because it has no messaging
   // window and needs no template approval.
   TELEGRAM_BOT_TOKEN: z.string().min(1).optional(),

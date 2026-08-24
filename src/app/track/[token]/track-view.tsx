@@ -7,8 +7,10 @@ import {
   postTrackedMessage,
   type ThreadMessage,
   type TrackedJob,
+  type TrackedLocation,
   type TrackedPayLink,
 } from '@/lib/actions/track'
+import { TrackLiveMap, TrackVoice } from './track-comms'
 import type { JobStatus } from '@/types'
 
 /**
@@ -25,6 +27,7 @@ interface TrackViewProps {
   initialMessages: ThreadMessage[]
   /** Null when nothing is collectable online right now — a normal state, not an error. */
   payLink: TrackedPayLink | null
+  initialLocation: TrackedLocation | null
 }
 
 /*
@@ -53,7 +56,7 @@ const STATUS_TIME: Record<JobStatus, keyof TrackedJob> = {
   cancelled: 'cancelledAt',
 }
 
-export function TrackView({ token, job, initialMessages, payLink }: TrackViewProps) {
+export function TrackView({ token, job, initialMessages, payLink, initialLocation }: TrackViewProps) {
   const cancelled = job.status === 'cancelled'
   const currentIndex = TIMELINE.findIndex((step) => step.status === job.status)
 
@@ -206,6 +209,9 @@ export function TrackView({ token, job, initialMessages, payLink }: TrackViewPro
           ) : null}
         </section>
       ) : null}
+
+      <TrackLiveMap token={token} initial={initialLocation} closed={cancelled} />
+      <TrackVoice token={token} jobCardNumber={job.jobCardNumber} closed={cancelled} />
 
       {/* ---------------------------------------------------------------- chat */}
       <ChatBox token={token} initialMessages={initialMessages} closed={cancelled} />

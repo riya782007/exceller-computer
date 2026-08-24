@@ -10,8 +10,11 @@ import { JobWorkspace } from './job-workspace'
 import { PartsPanel, type FittedPart, type StockOption } from './parts-panel'
 import { DispatchPanel } from './dispatch-panel'
 import { CustomerChatPanel } from './customer-chat-panel'
+import { LiveSharePanel } from './live-share-panel'
+import { StaffVoicePanel } from './staff-voice-panel'
 import type { JobLocation } from '@/lib/actions/field-units'
 import { getStaffThread } from '@/lib/actions/job-tracking'
+import { getStaffLiveLocation } from '@/lib/actions/live-location'
 
 type JobDetail = Pick<
   Database['public']['Tables']['repair_jobs']['Row'],
@@ -145,10 +148,11 @@ export default async function RepairJobPage({ params }: { params: Promise<{ id: 
    * definition, seen it. Tolerates migration 00021 being unrun: the panel then shows
    * which file to run rather than the whole page failing.
    */
-  const threadResult = await getStaffThread(id)
+  const [threadResult, locationResult] = await Promise.all([getStaffThread(id), getStaffLiveLocation(id)])
   const thread = threadResult.success
     ? threadResult.data
     : { messages: [], unreadFromCustomer: 0, hasLiveLink: false, linkRevoked: false, needsMigration: false }
+  const liveLocation = locationResult.success ? locationResult.data : null
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -165,6 +169,12 @@ export default async function RepairJobPage({ params }: { params: Promise<{ id: 
             takes a job is a decision, and the aside is reference material.
           */}
           <DispatchPanel jobId={job.id} currentUnitName={job.technician?.full_name ?? null} initialLocation={jobLocation} />
+          <LiveSharePanel jobId={job.id} initial={liveLocation} />
+          <StaffVoicePanel
+            customerName={job.customer?.full_name ?? null}
+            customerPhone={job.customer?.phone ?? null}
+            jobCardNumber={job.job_card_number}
+          />
           {/*
             Customer chat last in the main column: it is a running conversation, read
             top-to-bottom, and belongs below the operational panels rather than in the

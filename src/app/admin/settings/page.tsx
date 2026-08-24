@@ -5,6 +5,8 @@ import { whatsAppConfigStatus } from '@/lib/whatsapp/config'
 import { ownerAlertNumber } from '@/lib/whatsapp/notify'
 import { ownerAlertsConfigured } from '@/lib/notify/owner'
 import { telegramCredentials } from '@/lib/notify/telegram'
+import { razorpayStatus } from '@/lib/payments/razorpay-config'
+import { upiConfig } from '@/lib/payments/upi'
 import { AlertTester } from './alert-tester'
 import { BUSINESS, siteUrl } from '@/lib/constants'
 import { DEFAULT_TAX_CONFIG } from '@/types'
@@ -81,6 +83,8 @@ export default async function SettingsPage() {
   const hasTelegram = telegramCredentials() !== null
   const alertsConfigured = ownerAlertsConfigured()
   const hasCronSecret = Boolean(process.env.CRON_SECRET?.trim())
+  const razorpay = razorpayStatus()
+  const upi = upiConfig()
 
   // Probe the tables the newer features depend on, so "needs migration" is a
   // measured fact rather than a guess.
@@ -208,6 +212,38 @@ export default async function SettingsPage() {
           ? CONNECTION_HINT
           : 'Run migration 00008 to create the media library.',
       href: '/admin/media',
+    },
+    {
+      icon: IconReceipt,
+      name: 'Zero-fee UPI collection',
+      payoff: 'Customer pays the shop directly. No gateway fee. You record the UTR at the counter.',
+      state: upi ? 'live' : 'setup',
+      next: upi
+        ? `Collecting to ${upi.vpa}.`
+        : 'Add UPI_VPA in Vercel (your UPI id, e.g. shop@okhdfcbank), then redeploy.',
+      href: '/admin/invoices',
+    },
+    {
+      icon: IconReceipt,
+      name: 'Razorpay payment links',
+      payoff: 'Cards, netbanking, EMI and UPI on a hosted page. Invoice marks itself paid via webhook.',
+      state: razorpay.ready ? (razorpay.testMode ? 'setup' : 'live') : 'setup',
+      next: !razorpay.hasCredentials
+        ? 'Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET from Razorpay → Account & Settings → API Keys, then redeploy.'
+        : !razorpay.hasWebhookSecret
+          ? 'Add RAZORPAY_WEBHOOK_SECRET from Razorpay → Settings → Webhooks (not the API key secret). Point the webhook at /api/webhooks/razorpay. Links stay disabled until this is set, on purpose.'
+          : razorpay.testMode
+            ? 'Connected on test keys (rzp_test…). Swap to live keys before sending a link to a real customer.'
+            : 'Ready. Create a link from any invoice. ~2.36% estimated fee; UPI intent above remains free.',
+      href: '/admin/invoices',
+    },
+    {
+      icon: IconTarget,
+      name: 'Live GPS on a job',
+      payoff: 'Technician shares location from the job card; customer sees a pin on their tracking page. No Maps API key.',
+      state: 'live',
+      next: 'Open a doorstep job, tap Share my location on the technician’s phone. Run migration 00024 if the panel names that file.',
+      href: '/admin/jobs',
     },
     {
       icon: IconReceipt,

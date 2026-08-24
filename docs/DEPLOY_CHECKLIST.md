@@ -69,15 +69,50 @@ WHERE key = 'business.legal_name';
 
 ### 5. Vercel environment variables
 
-Project Settings → Environment Variables, all environments:
+Project Settings → Environment Variables. Add to **Production and Preview**, then **redeploy**.
+Existing builds do not pick up new variables.
 
-| Variable | Notes |
+#### Already required (site will not boot without these)
+
+| Variable | How to get it |
 |---|---|
-| `NEXT_PUBLIC_SUPABASE_URL` | Supabase → Settings → API |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | same page |
-| `SUPABASE_SERVICE_ROLE_KEY` | **no** `NEXT_PUBLIC_` prefix — bypasses all RLS |
-| `NEXT_PUBLIC_APP_URL` | your deployed URL |
-| `NEXT_PUBLIC_BUSINESS_PHONE` | `+919718828173` |
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase → Project Settings → API → Project URL |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Same page → `anon` `public` key |
+| `SUPABASE_SERVICE_ROLE_KEY` | Same page → `service_role`. **Never** prefix with `NEXT_PUBLIC_` |
+| `NEXT_PUBLIC_APP_URL` | Your live URL, e.g. `https://exellercomputer.com` |
+| `NEXT_PUBLIC_BUSINESS_PHONE` | Workshop number in E.164, e.g. `+919718828173` |
+
+#### Payments (Razorpay is built; keys are what turn it on)
+
+The screenshot of Environment Variables currently has none of these. Until they exist,
+the invoice page keeps the free UPI panel and **refuses** to create Razorpay links.
+
+| Variable | How to get it |
+|---|---|
+| `UPI_VPA` | Your UPI id from the bank or GPay/PhonePe, e.g. `shop@okhdfcbank`. Money lands directly. No fee. |
+| `UPI_PAYEE_NAME` | Optional. Name shown in the UPI app. Defaults to Exeller Computer. |
+| `RAZORPAY_KEY_ID` | [Razorpay Dashboard](https://dashboard.razorpay.com/) → Account & Settings → API Keys → Generate. Live keys start `rzp_live_`. Test keys start `rzp_test_` and take no real money. |
+| `RAZORPAY_KEY_SECRET` | Shown **once** when the key is generated. Store it immediately. |
+| `RAZORPAY_WEBHOOK_SECRET` | Razorpay → Settings → Webhooks → Add webhook. **This is a secret you type**, not the API key secret. Mixing them up is the usual 401. |
+
+Webhook URL: `https://<your-domain>/api/webhooks/razorpay`  
+Events: `payment_link.paid`, `payment_link.cancelled`, `payment_link.expired`
+
+No Google Maps key, no Exotel/Twilio key, and no GPS SDK key are required for the
+current GPS or voice features. Live location uses the phone browser + OpenStreetMap.
+Voice uses `tel:` and WhatsApp to the shop number already in `NEXT_PUBLIC_BUSINESS_PHONE`.
+
+#### Already present on the Vercel screenshot (keep them)
+
+`ADMIN_ACCESS_CODE`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `PUBLIC_CHAT_RATE_LIMIT_SALT`,
+and the four Supabase / app URL variables.
+
+#### WhatsApp and owner alerts (optional, but this is how automation actually reaches a phone)
+
+See `.env.local.example` for the click-by-click. The short list: `WHATSAPP_PHONE_NUMBER_ID`,
+`WHATSAPP_ACCESS_TOKEN` (permanent System User token, not the 24-hour one),
+`WHATSAPP_VERIFY_TOKEN`, `META_APP_SECRET`, plus `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID`
+for owner alerts (free, no Meta template).
 
 Redeploy after adding — existing builds do not pick up new variables.
 

@@ -2,6 +2,7 @@
 
 import { z } from 'zod'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { notifyOwner } from '@/lib/notify/owner'
 import type { JobStatus, PaymentStatus, ServiceMode } from '@/types'
 
 /**
@@ -217,6 +218,94 @@ export async function postTrackedMessage(token: string, body: string): Promise<P
     return { ok: true }
   } catch {
     return { ok: false, message: 'Could not send your message. Please try again.' }
+  }
+}
+
+/* ------------------------------------------------------------- live location */
+
+export interface TrackedLocation {
+  sharing: boolean
+  latitude: number
+  longitude: number
+  accuracyMetres: number | null
+  recordedAt: string
+}
+
+export async function getTrackedLocation(token: string): Promise<TrackedLocation | null> {
+  const parsed = tokenSchema.safeParse(token)
+  if (!parsed.success) return null
+
+  try {
+    const { data, error } = await createAdminClient().rpc('location_by_token', { p_token: parsed.data })
+    if (error) {
+      if (error.code !== '42883') {
+        console.error('[getTrackedLocation] rpc failed:', error.message)
+      }
+      return null
+    }
+
+    const record = (data ?? {}) as Record<string, unknown>
+    if (record.ok !== true) return null
+    if (record.sharing !== true) return { sharing: false, latitude: 0, longitude: 0, accuracyMetres: null, recordedAt: '' }
+
+    const latitude = Number(record.latitude)
+    const longitude = Number(record.longitude)
+    const recordedAt = typeof record.recorded_at === 'string' ? record.recorded_at : ''
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || !recordedAt) {
+      return { sharing: false, latitude: 0, longitude: 0, accuracyMetres: null, recordedAt: '' }
+    }
+
+    return {
+      sharing: true,
+      latitude,
+      longitude,
+      accuracyMetres: numberOrNull(record.accuracy_metres),
+      recordedAt,
+    }
+  } catch {
+    return null
+  }
+}
+
+const CALLBACK_ERRORS: Record<string, string> = {
+  invalid: 'This tracking link is not valid.',
+  not_found: 'This tracking link is no longer active.',
+  revoked: 'This tracking link has been turned off. Please call us instead.',
+  job_cancelled: 'This repair was cancelled. Please call us if you still need help.',
+}
+
+export async function requestTrackedCallback(token: string): Promise<PostResult> {
+  const parsed = tokenSchema.safeParse(token)
+  if (!parsed.success) return { ok: false, message: CALLBACK_ERRORS.invalid }
+
+  try {
+    const { data, error } = await createAdminClient().rpc('request_callback_by_token', { p_token: parsed.data })
+    if (error) {
+      if (error.code === '42883') {
+        return { ok: false, message: 'Call-back requests are not available yet. Please call us instead.' }
+      }
+      console.error('[requestTrackedCallback] rpc failed:', error.message)
+      return { ok: false, message: 'Could not send that request. Please call us instead.' }
+    }
+
+    const record = (data ?? {}) as Record<string, unknown>
+    if (record.ok !== true) {
+      const code = typeof record.error === 'string' ? record.error : ''
+      return { ok: false, message: CALLBACK_ERRORS[code] ?? 'Could not send that request. Please call us instead.' }
+    }
+
+    if (record.duplicate !== true) {
+      const jobId = typeof record.job_id === 'string' ? record.job_id : null
+      await notifyOwner({
+        headline: 'Customer asked you to call',
+        detail: 'They tapped “please call me” on their tracking page.',
+        path: jobId ? `/admin/jobs/${jobId}` : '/admin/jobs',
+      })
+    }
+
+    return { ok: true }
+  } catch {
+    return { ok: false, message: 'Could not send that request. Please call us instead.' }
   }
 }
 
