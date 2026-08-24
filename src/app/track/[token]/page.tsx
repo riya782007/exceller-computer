@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import type { ReactElement } from 'react'
 import Link from 'next/link'
-import { getTrackedJob, getTrackedThread, type TrackError } from '@/lib/actions/track'
+import { getTrackedJob, getTrackedPayLink, getTrackedThread, type TrackError } from '@/lib/actions/track'
 import { BUSINESS } from '@/lib/constants'
 import { TrackView } from './track-view'
 
@@ -63,15 +63,20 @@ export default async function TrackPage({ params }: { params: Promise<{ token: s
     )
   }
 
-  // The thread is fetched here, server-side, so the first paint already shows the
-  // conversation. Marking-as-read happens inside this same call (the RPC is VOLATILE).
-  const thread = await getTrackedThread(token)
+  /*
+   * The thread and the pay link, together.
+   *
+   * Both are fetched server-side so the first paint is already complete — a customer who
+   * opened this to find out what they owe should not watch it appear. Marking-as-read
+   * happens inside the thread call (that RPC is VOLATILE).
+   */
+  const [thread, payLink] = await Promise.all([getTrackedThread(token), getTrackedPayLink(token)])
   const initialMessages = thread.ok ? thread.messages : []
 
   return (
     <main className="mx-auto max-w-2xl px-4 py-8 sm:py-12">
       <BrandMark />
-      <TrackView token={token} job={result.job} initialMessages={initialMessages} />
+      <TrackView token={token} job={result.job} initialMessages={initialMessages} payLink={payLink} />
       <p className="mt-10 text-center text-xs leading-5 text-slate-400">
         Prefer to talk to us?{' '}
         <a href={`tel:${BUSINESS.phone}`} className="font-semibold text-slate-600 transition hover:text-slate-900">

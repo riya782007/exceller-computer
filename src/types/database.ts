@@ -52,6 +52,16 @@ export type UnitKindValue = 'in_house' | 'partner'
  */
 export type JobMessageSender = 'customer' | 'staff'
 
+/**
+ * Lifecycle of a Razorpay payment link. Migration 00023.
+ *
+ * `created` is the only state a customer can pay from, which is why the tracking page
+ * looks for exactly that. Once `paid`, nothing may move it back — Razorpay can send an
+ * expiry notice for a link paid at the last moment, and letting that win would make
+ * collected money look uncollected.
+ */
+export type PaymentOrderStatus = 'created' | 'paid' | 'cancelled' | 'expired'
+
 export type JobStatus =
   | 'received'
   | 'diagnosed'
@@ -775,9 +785,17 @@ export interface Database {
           received_by: string | null
           received_at: string
           notes: string | null
+          /*
+           * Migration 00023. The gateway's own payment id, UNIQUE and nullable.
+           *
+           * This is what makes double-crediting a replayed Razorpay webhook impossible
+           * at the database level rather than merely unlikely at the application level.
+           * Null for cash, cheque and UPI-intent payments, which have no gateway id.
+           */
+          gateway_payment_id: string | null
         }
-        // Rows are written through record_invoice_payment() so the invoice status
-        // is recomputed in the same transaction. Listed for completeness.
+        // Rows are written through record_invoice_payment() or settle_payment_order() so
+        // the invoice status is recomputed in the same transaction. Listed for completeness.
         Insert: {
           id?: string
           invoice_id?: string | null
@@ -789,6 +807,7 @@ export interface Database {
           received_by?: string | null
           received_at?: string
           notes?: string | null
+          gateway_payment_id?: string | null
         }
         Update: {
           reference?: string | null
@@ -1110,6 +1129,71 @@ export interface Database {
           }
         ]
       }
+      /*
+       * Migration 00023. One row per Razorpay payment link.
+       *
+       * RLS on with no policies: `short_url` is a live instruction to pay a real amount,
+       * and the row ties it to a customer's job. Reached only through a function that has
+       * established who is asking, or through the job's tracking token.
+       */
+      payment_orders: {
+        Row: {
+          id: string
+          invoice_id: string
+          job_id: string | null
+          /** Razorpay's payment link id, e.g. plink_ABC123. Unique. */
+          gateway_link_id: string
+          short_url: string
+          /** Paise, as an integer. Money never passes through a float. */
+          amount_paise: number
+          status: PaymentOrderStatus
+          /** The exact Razorpay method string — wider than our payment_method enum. */
+          gateway_method: string | null
+          gateway_payment_id: string | null
+          created_by: string | null
+          created_at: string
+          paid_at: string | null
+          closed_at: string | null
+        }
+        Insert: {
+          id?: string
+          invoice_id: string
+          job_id?: string | null
+          gateway_link_id: string
+          short_url: string
+          amount_paise: number
+          status?: PaymentOrderStatus
+          gateway_method?: string | null
+          gateway_payment_id?: string | null
+          created_by?: string | null
+          created_at?: string
+          paid_at?: string | null
+          closed_at?: string | null
+        }
+        Update: {
+          status?: PaymentOrderStatus
+          gateway_method?: string | null
+          gateway_payment_id?: string | null
+          paid_at?: string | null
+          closed_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'payment_orders_invoice_id_fkey'
+            columns: ['invoice_id']
+            isOneToOne: false
+            referencedRelation: 'invoices'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'payment_orders_job_id_fkey'
+            columns: ['job_id']
+            isOneToOne: false
+            referencedRelation: 'repair_jobs'
+            referencedColumns: ['id']
+          }
+        ]
+      }
       // Migration 00019. RLS on with no policies: a row maps a customer's street
       // address to coordinates. `found: false` records a genuine miss so the same
       // dead address is not looked up again on a free, donated service.
@@ -1255,6 +1339,54 @@ export interface Database {
       [_ in never]: never
     }
     Functions: {
+      /* -------------------------------------------- Razorpay, migration 00023 */
+
+      /*
+       * Credits a gateway payment against its invoice, exactly once.
+       *
+       * Returns `{ok, duplicate}` — `duplicate: true` means an earlier delivery of the
+       * same webhook already credited it, which is a success, not a failure. Amount is in
+       * paise because that is what Razorpay speaks; the conversion to rupees happens once,
+       * in SQL, as exact NUMERIC division.
+       */
+      settle_payment_order: {
+        Args: {
+          p_gateway_link_id: string
+          p_gateway_payment_id: string
+          p_amount_paise: number
+          p_gateway_method?: string | null
+        }
+        Returns: Json
+      }
+      // Marks a link cancelled or expired. Never touches one already paid.
+      close_payment_order: {
+        Args: { p_gateway_link_id: string; p_status: 'cancelled' | 'expired' }
+        Returns: Json
+      }
+      /*
+       * The live pay link for a job, reachable with a tracking token.
+       *
+       * Granted to anon because the token is the credential, exactly as in 00021. Returns
+       * only a URL and an amount — never an invoice id, never another job.
+       */
+      payment_link_by_token: {
+        Args: { p_token: string }
+        Returns: Json
+      }
+      latest_payment_order: {
+        Args: { p_invoice_id: string }
+        Returns: Array<{
+          order_id: string
+          gateway_link_id: string
+          short_url: string
+          amount: number
+          status: PaymentOrderStatus
+          gateway_method: string | null
+          created_at: string
+          paid_at: string | null
+        }>
+      }
+
       /* ------------------------------------------- field units, migration 00020 */
 
       /* ---------------------------------------- job tracking, migration 00021 */

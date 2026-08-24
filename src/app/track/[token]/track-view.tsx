@@ -2,7 +2,13 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { cn, formatCurrency, formatDateTime } from '@/lib/utils'
-import { getTrackedThread, postTrackedMessage, type ThreadMessage, type TrackedJob } from '@/lib/actions/track'
+import {
+  getTrackedThread,
+  postTrackedMessage,
+  type ThreadMessage,
+  type TrackedJob,
+  type TrackedPayLink,
+} from '@/lib/actions/track'
 import type { JobStatus } from '@/types'
 
 /**
@@ -17,6 +23,8 @@ interface TrackViewProps {
   token: string
   job: TrackedJob
   initialMessages: ThreadMessage[]
+  /** Null when nothing is collectable online right now — a normal state, not an error. */
+  payLink: TrackedPayLink | null
 }
 
 /*
@@ -45,7 +53,7 @@ const STATUS_TIME: Record<JobStatus, keyof TrackedJob> = {
   cancelled: 'cancelledAt',
 }
 
-export function TrackView({ token, job, initialMessages }: TrackViewProps) {
+export function TrackView({ token, job, initialMessages, payLink }: TrackViewProps) {
   const cancelled = job.status === 'cancelled'
   const currentIndex = TIMELINE.findIndex((step) => step.status === job.status)
 
@@ -173,6 +181,29 @@ export function TrackView({ token, job, initialMessages }: TrackViewProps) {
               </>
             ) : null}
           </dl>
+
+          {/*
+            The whole point of this page knowing the balance. Only rendered when the shop
+            has actually raised a link — never a dead "pay now" button, which would send a
+            customer who wants to pay somewhere that cannot take their money.
+
+            Opens Razorpay's hosted page: no card details are entered on this domain.
+          */}
+          {payLink ? (
+            <div className="mt-4 border-t border-slate-100 pt-4">
+              <a
+                href={payLink.shortUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-bold text-white transition hover:bg-emerald-700"
+              >
+                Pay {formatCurrency(payLink.amount)} now
+              </a>
+              <p className="mt-2 text-center text-[11px] leading-4 text-slate-400">
+                UPI, card, netbanking or EMI. Handled by Razorpay — we never see your card details.
+              </p>
+            </div>
+          ) : null}
         </section>
       ) : null}
 

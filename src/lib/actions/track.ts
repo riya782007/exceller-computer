@@ -141,6 +141,53 @@ const POST_ERRORS: Record<string, string> = {
 
 export type PostResult = { ok: true } | { ok: false; message: string }
 
+/* ------------------------------------------------------------- paying online */
+
+export interface TrackedPayLink {
+  shortUrl: string
+  amount: number
+}
+
+/**
+ * The live payment link for this repair, if one has been raised.
+ *
+ * Migration 00021 gave the customer a page showing what they owe; this is what turns it
+ * into collected money. The same token that proves they hold the link gets them the
+ * button to pay it — no login, and no card details on our domain, because the link opens
+ * Razorpay's own hosted page.
+ *
+ * Returns null for "nothing to pay online right now", which is a normal answer: the shop
+ * may be collecting cash at handover, or no link has been created yet.
+ */
+export async function getTrackedPayLink(token: string): Promise<TrackedPayLink | null> {
+  const parsed = tokenSchema.safeParse(token)
+  if (!parsed.success) return null
+
+  try {
+    const { data, error } = await createAdminClient().rpc('payment_link_by_token', { p_token: parsed.data })
+
+    if (error) {
+      // 42883 = the function is missing, i.e. migration 00023 has not been run. Not
+      // surfaced to the customer: the page is still entirely useful without a pay button.
+      if (error.code !== '42883') {
+        console.error('[getTrackedPayLink] rpc failed:', error.message)
+      }
+      return null
+    }
+
+    const record = (data ?? {}) as Record<string, unknown>
+    if (record.ok !== true || record.has_link !== true) return null
+
+    const shortUrl = typeof record.short_url === 'string' ? record.short_url : null
+    const amount = Number(record.amount)
+    if (!shortUrl || !Number.isFinite(amount)) return null
+
+    return { shortUrl, amount }
+  } catch {
+    return null
+  }
+}
+
 /** Sends a customer message. All failure codes are mapped to a customer-facing sentence. */
 export async function postTrackedMessage(token: string, body: string): Promise<PostResult> {
   const parsedToken = tokenSchema.safeParse(token)
