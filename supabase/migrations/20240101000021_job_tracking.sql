@@ -223,7 +223,21 @@ DECLARE
   v_job RECORD;
   v_tech_name TEXT;
   v_customer_name TEXT;
-  v_invoice RECORD;
+  /*
+   * Scalars, not a RECORD, and this is not a style preference.
+   *
+   * When `SELECT ... INTO` finds no rows, a RECORD variable is left *unassigned* — its
+   * tuple structure is indeterminate — and any field reference then raises
+   * "record v_invoice is not assigned yet". Scalar targets are simply set to NULL.
+   *
+   * A job with no invoice raised yet is the ordinary case, not the edge case, so a
+   * RECORD here would have failed the tracking page for most jobs in the shop.
+   * `v_job` above is safe because it is guarded by an `IF NOT FOUND` return.
+   */
+  v_invoice_id UUID;
+  v_invoice_number TEXT;
+  v_invoice_total NUMERIC;
+  v_payment_status payment_status;
   v_paid NUMERIC;
   v_unread INTEGER;
 BEGIN
@@ -254,19 +268,21 @@ BEGIN
     SELECT full_name INTO v_tech_name FROM public.profiles WHERE id = v_job.technician_id;
   END IF;
 
-  -- Most recent invoice for this job, if one has been raised.
-  SELECT i.invoice_number, i.total, i.payment_status
-  INTO v_invoice
+  -- Most recent invoice for this job, if one has been raised. All four targets are
+  -- simply NULL when there is none.
+  SELECT i.id, i.invoice_number, i.total, i.payment_status
+  INTO v_invoice_id, v_invoice_number, v_invoice_total, v_payment_status
   FROM public.invoices i
   WHERE i.job_id = v_job.id
   ORDER BY i.created_at DESC
   LIMIT 1;
 
-  IF v_invoice.invoice_number IS NOT NULL THEN
+  IF v_invoice_id IS NOT NULL THEN
+    -- Summed by invoice id rather than by invoice_number: the id is the key, and
+    -- matching on a human-facing number would break the day one is ever corrected.
     SELECT coalesce(sum(p.amount), 0) INTO v_paid
     FROM public.payments p
-    JOIN public.invoices i2 ON i2.id = p.invoice_id
-    WHERE i2.invoice_number = v_invoice.invoice_number;
+    WHERE p.invoice_id = v_invoice_id;
   END IF;
 
   SELECT count(*) INTO v_unread
@@ -297,16 +313,16 @@ BEGIN
     'ready_at', v_job.ready_at,
     'delivered_at', v_job.delivered_at,
     'cancelled_at', v_job.cancelled_at,
-    'invoice_number', v_invoice.invoice_number,
-    'invoice_total', v_invoice.total,
+    'invoice_number', v_invoice_number,
+    'invoice_total', v_invoice_total,
     'invoice_paid', v_paid,
     'invoice_balance', CASE
-      WHEN v_invoice.total IS NULL THEN NULL
+      WHEN v_invoice_total IS NULL THEN NULL
       -- Floored at zero: an overpayment shown as a negative "balance due" reads as the
       -- shop owing the customer, which is the same guard used in migration 00015.
-      ELSE greatest(v_invoice.total - coalesce(v_paid, 0), 0)
+      ELSE greatest(v_invoice_total - coalesce(v_paid, 0), 0)
     END,
-    'payment_status', v_invoice.payment_status,
+    'payment_status', v_payment_status,
     'unread_from_staff', coalesce(v_unread, 0)
   );
 END;

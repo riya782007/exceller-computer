@@ -32,6 +32,7 @@ Open **Supabase Dashboard → SQL Editor → New query**. Copy and run these fil
 20. `supabase/migrations/20240101000019_geolocation.sql`
 21. `supabase/migrations/20240101000020_field_units.sql`
 22. `supabase/migrations/20240101000021_job_tracking.sql`
+23. `supabase/migrations/20240101000022_fix_service_location.sql`
 
 Do **not** start at 00008. Do **not** run `SETUP_PART_A.sql` or `SETUP_PART_B.sql` during this baseline setup. Those are a later expanded CRM/RBAC architecture and require a separately reviewed migration plan.
 
@@ -54,7 +55,7 @@ The result must show `role = admin` and `is_active = true`.
 
 ## Verify the installation
 
-Run this after all 22 migrations:
+Run this after all 23 migrations:
 
 ```sql
 SELECT
@@ -370,6 +371,44 @@ LIMIT 5;
 To test end to end: open any job in the console, use **Customer chat → Create tracking
 link**, open the link in a private window, and confirm you see the repair timeline and
 can send a message that appears back in the console.
+
+### Confirm the coverage-check repair (migration 00022) — run this even on an existing install
+
+Migration `00019` shipped `resolve_service_location()` using a PL/pgSQL `RECORD`
+variable with no "no rows" guard. When `SELECT ... INTO` returns no rows a `RECORD` is
+left **unassigned**, and any field reference then raises
+`record "v_area" is not assigned yet`.
+
+`service_pincodes` holds six areas around Dwarka Mor, so **any visitor typing a pincode
+outside those six hit a database error** instead of the intended answer — and the
+intended answer was already written correctly (`'serviced', v_area.pincode IS NOT NULL`).
+The "we do not cover that for doorstep, but you can still walk in" path, which is what
+keeps an out-of-range customer, was unreachable.
+
+Migration `00022` replaces the function with scalar variables, which are simply set to
+NULL when no row matches. Same signature, same return shape, same grants.
+
+Running `00022` prints its own proof. Confirm the last three columns:
+
+```sql
+SELECT
+  (public.resolve_service_location('110059') ->> 'serviced')::BOOLEAN AS served_area_ok,
+  (public.resolve_service_location('110001') ->> 'ok')::BOOLEAN       AS unserved_no_longer_raises,
+  (public.resolve_service_location('110001') ->> 'serviced')::BOOLEAN AS unserved_reports_false,
+  public.resolve_service_location('110001') ->> 'area_name'           AS unserved_area_name_is_null;
+```
+
+Expected: `true`, `true`, `false`, `NULL`. Before the repair, the second query raised
+instead of returning a row at all.
+
+Then confirm it end to end on the site: open `/book`, choose pickup or on-site, and type
+a pincode you do not serve — for example `110001`. It must say the area is not covered
+for doorstep while still offering a walk-in, not show an error.
+
+**If you are checking for this bug class elsewhere**, the rule is: a `RECORD` variable is
+only safe when the `SELECT ... INTO` that fills it is immediately followed by
+`IF NOT FOUND THEN RETURN`. `assign_job_to_unit` and `resolve_job_by_token` both do this
+and are correct; scalar targets never have the problem.
 
 ## Purge closed bookings on a schedule (DPDP)
 

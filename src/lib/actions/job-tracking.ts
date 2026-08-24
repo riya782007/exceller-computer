@@ -198,15 +198,30 @@ export async function getStaffThread(jobId: string): Promise<ActionResult<StaffT
 
     const unreadFromCustomer = messages.filter((m) => m.sender === 'customer' && m.readAt === null).length
 
-    // Opening the job card is reading the customer's messages. Fire-and-forget: a
-    // failed read receipt must not block showing the thread.
+    /*
+     * Opening the job card is reading the customer's messages.
+     *
+     * Awaited, not fired and forgotten. A serverless function is frozen the moment it
+     * returns a response, so a floating promise is not "best effort" — it is a write
+     * that lands sometimes, depending on timing. The result would be read receipts that
+     * silently fail to stick, and staff answering a question they had already seen.
+     *
+     * The cost of awaiting is one indexed UPDATE on rows we have just read. The error is
+     * swallowed rather than surfaced, because a failed receipt genuinely should not stop
+     * the thread from being shown — but "swallow the error" and "do not wait for it" are
+     * different decisions and only the first one was ever intended.
+     */
     if (unreadFromCustomer > 0) {
-      void supabase
+      const { error: receiptError } = await supabase
         .from('job_messages')
         .update({ read_at: new Date().toISOString() })
         .eq('job_id', jobId)
         .eq('sender', 'customer')
         .is('read_at', null)
+
+      if (receiptError) {
+        console.error('[getStaffThread] read receipt failed:', receiptError.message)
+      }
     }
 
     const hasLiveLink = Boolean(job?.track_token_hash) && !job?.track_token_revoked_at

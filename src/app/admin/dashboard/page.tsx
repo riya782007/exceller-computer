@@ -34,6 +34,7 @@ import {
   StatusPill,
 } from '@/components/admin/ui'
 import { LeadInboxRow, type InboxLead, type LeadStatusValue } from './lead-inbox-row'
+import { WaitingOnYou } from './waiting-on-you'
 
 export const metadata: Metadata = { title: 'Command Centre' }
 
@@ -248,6 +249,52 @@ export default async function DashboardPage() {
     sumInvoiceTotals(supabase, 'paid', dayStart),
   ])
 
+  /*
+   * Operational signals from Phases 4b–6c.
+   *
+   * Fetched in their own batch, deliberately after the block above, so a table that does
+   * not exist yet cannot disturb any of the established metrics. Every one of these
+   * degrades to "unavailable" rather than to a zero — the same rule the rest of this
+   * screen already follows, because a zero that is really an error is the one number an
+   * owner will act on wrongly.
+   */
+  const [messageCount, unassignedJobs, dutyRoster, fieldVisits] = await Promise.all([
+    // Migration 00021.
+    supabase
+      .from('job_messages')
+      .select('id', { count: 'exact', head: true })
+      .eq('sender', 'customer')
+      .is('read_at', null),
+    // No technician on an open job — work nobody is accountable for.
+    supabase
+      .from('repair_jobs')
+      .select('id', { count: 'exact', head: true })
+      .is('technician_id', null)
+      .not('status', 'in', '(delivered,cancelled)'),
+    // Migration 00020. Read as rows rather than counted twice, so "nobody on duty" can
+    // be told apart from "no team set up yet" in one round trip.
+    supabase.from('profiles').select('on_duty').not('unit_kind', 'is', null).eq('is_active', true),
+    // Migration 00019. Ordered furthest-first by the function itself.
+    supabase.rpc('field_visits_for_day', { p_day: null }),
+  ])
+
+  const activeUnits = dutyRoster.error ? 0 : (dutyRoster.data ?? []).length
+  const onDutyUnits = dutyRoster.error ? 0 : (dutyRoster.data ?? []).filter((unit) => unit.on_duty).length
+  const visitRows = fieldVisits.error ? [] : (fieldVisits.data ?? [])
+
+  const opsSignals = {
+    unansweredMessages: messageCount.error ? 0 : (messageCount.count ?? 0),
+    unassignedJobs: unassignedJobs.error ? 0 : (unassignedJobs.count ?? 0),
+    onDutyUnits,
+    activeUnits,
+    fieldVisitsToday: visitRows.length,
+    // The function returns furthest first, so the first row carries the deciding number.
+    furthestVisitKm: visitRows[0]?.distance_km ?? null,
+    partiallyUnavailable: Boolean(
+      messageCount.error || unassignedJobs.error || dutyRoster.error || fieldVisits.error
+    ),
+  }
+
   const leadsUnavailable = isOwner && Boolean(leadRows.error || newLeadCount.error || openLeadCount.error)
   const jobsUnavailable = Boolean(activeJobs.error || readyJobs.error)
   const stockUnavailable = Boolean(lowStock.error)
@@ -418,6 +465,13 @@ export default async function DashboardPage() {
           </div>
         </div>
       </section>
+
+      {/*
+        Above the metric grid on purpose. Metrics describe the business; this is the
+        short list of things that need a decision before the day gets away.
+        Owner-only: a technician cannot reassign work or change the duty roster.
+      */}
+      {isOwner ? <WaitingOnYou signals={opsSignals} /> : null}
 
       {/* Money and workload at a glance — each card states what the number means */}
       <section className="stagger mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
